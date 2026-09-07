@@ -1,0 +1,382 @@
+"""The MaskGenerator interface, the registry, and the shared mask application.
+
+Everything that produces a mask in this project -- the learned generators, the
+heuristic baselines, the ports of prior policies, and the controls -- is a
+subclass of `MaskGenerator` and is selected by config string. A subclass
+implements `score()` and, if it needs structured selection, `select()`. It does
+NOT implement the budget, the schedule, the straight-through estimator, or the
+substitution into the token sequence: those live here and are therefore
+bit-identical across every arm of every experiment.
+
+That is the whole design argument. The claim being tested is about the masking
+POLICY, so the policy must be the only thing that varies. Anything a subclass
+could reimplement is something that could silently differ between a learned run
+and its baseline, which is exactly the failure the predecessor work was
+criticised for.
+
+Masking convention, used everywhere without exception:
+
+    z_tilde_i = z_i - m_i * (z_i - z_MASK_i)
+
+    m_i = 0  ->  keep the original token
+    m_i = 1  ->  replace it with the learnable mask token
+
+Variables are named `mask_value` / `is_masked` / `mask_prob` rather than a bare
+`m` so the direction cannot be misread at a call site.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Callable, Dict, Optional, Type
+
+import torch
+import torch.nn as nn
+
+from .schedule import LearnedFraction, Schedule
+
+# --------------------------------------------------------------------------- #
+# Registry
+# --------------------------------------------------------------------------- #
+
+MASK_GENERATORS: Dict[str, Type["MaskGenerator"]] = {}
+
+
+def register_mask_generator(name: str) -> Callable[[Type["MaskGenerator"]], Type["MaskGenerator"]]:
+    def wrap(cls: Type["MaskGenerator"]) -> Type["MaskGenerator"]:
+        if name in MASK_GENERATORS:
+            raise KeyError(f"mask generator {name!r} is already registered "
+                           f"by {MASK_GENERATORS[name].__name__}")
+        cls.registry_name = name
+        MASK_GENERATORS[name] = cls
+        return cls
+    return wrap
+
+
+def build_mask_generator(name: str, **kwargs) -> "MaskGenerator":
+    if name not in MASK_GENERATORS:
+        raise KeyError(
+            f"unknown mask source {name!r}. Registered: {sorted(MASK_GENERATORS)}"
+        )
+    return MASK_GENERATORS[name](**kwargs)
+
+
+# --------------------------------------------------------------------------- #
+# Output container
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class MaskOutput:
+    """What every mask source returns.
+
+    mask_value : (B, N) the m_i that enters the substitution. Carries gradient to
+                 the generator under the straight-through estimator. Binary in
+                 the forward pass when mask_mode='hard'.
+    is_masked  : (B, N) binary, DETACHED. Selects which patches enter the
+                 reconstruction loss and defines Omega. Never used in a gradient
+                 path -- the loss normalisation must not be differentiable
+                 through the mask, or shrinking the mask lowers the loss for free.
+    scores     : (B, N) raw per-patch scores, or None for sources that have none.
+                 Diagnostics only.
+    aux_loss   : scalar tensor added to the total loss (penalty enforcement, the
+                 param-matched control's auxiliary path). Zero for most sources.
+    ratio_target : r(t) for this epoch, for logging against the realized ratio.
+    """
+
+    mask_value: torch.Tensor
+    is_masked: torch.Tensor
+    scores: Optional[torch.Tensor]
+    aux_loss: torch.Tensor
+    ratio_target: float
+
+    @property
+    def realized_ratio(self) -> torch.Tensor:
+        """Fraction of patches actually masked, as the decoder sees it."""
+        return self.is_masked.float().mean()
+
+    @property
+    def realized_soft_ratio(self) -> torch.Tensor:
+        """mean(m). Differs from realized_ratio only under mask_mode='soft',
+        where it is the quantity that can drift toward zero (collapse)."""
+        return self.mask_value.float().mean()
+
+
+def apply_mask(tokens: torch.Tensor,
+               mask_value: torch.Tensor,
+               mask_token: torch.Tensor) -> torch.Tensor:
+    """z_tilde = z - m * (z - z_MASK).
+
+    tokens     : (B, N, D)
+    mask_value : (B, N)
+    mask_token : (1, 1, D) or (1, N, D)
+    """
+    if mask_value.dim() != 2:
+        raise ValueError(f"mask_value must be (B, N), got {tuple(mask_value.shape)}")
+    m = mask_value.unsqueeze(-1).to(tokens.dtype)
+    return tokens - m * (tokens - mask_token.to(tokens.dtype))
+
+
+# --------------------------------------------------------------------------- #
+# Base class
+# --------------------------------------------------------------------------- #
+
+class MaskGenerator(nn.Module, ABC):
+    """Base class. Subclasses implement `score`; the rest is shared.
+
+    Args:
+        num_patches      : N
+        embed_dim        : D of the token the scorer sees
+        grid_size        : (H, W) patch grid, for spatially structured sources
+        ratio_schedule   : r(t). SHARED across every source in a run.
+        learned_fraction : rho(t). Ignored unless `is_learned`.
+        enforcement      : 'topk'    -> exactly k = r(t)*N masked, by construction
+                           'penalty' -> soft penalty lambda*(mean(m) - r(t))^2
+        mask_mode        : 'hard' -> binary forward pass, straight-through gradient
+                           'soft' -> continuous m in [0,1] reaches the encoder
+        penalty_weight   : lambda, used only under 'penalty'
+        gumbel           : add Gumbel noise before selection during training
+        tau              : temperature of the relaxation / Gumbel-sigmoid
+        ste              : 'threshold' -> surrogate centred on the top-k boundary
+                           'sigmoid'   -> plain sigmoid(scores), the predecessor's
+                                          estimator, kept for reproduction
+    """
+
+    #: set True by learned sources; gates the learned_fraction curriculum
+    is_learned: bool = False
+    #: set True by sources whose score() must not receive gradient
+    detach_scores: bool = True
+    registry_name: str = "<unregistered>"
+
+    def __init__(
+        self,
+        *,
+        num_patches: int,
+        embed_dim: int,
+        grid_size: tuple[int, int],
+        ratio_schedule: Schedule,
+        learned_fraction: Optional[LearnedFraction] = None,
+        enforcement: str = "topk",
+        mask_mode: str = "hard",
+        penalty_weight: float = 1.0,
+        gumbel: bool = True,
+        tau: float = 1.0,
+        ste: str = "threshold",
+        **_unused,
+    ) -> None:
+        super().__init__()
+        if enforcement not in ("topk", "penalty"):
+            raise ValueError(f"enforcement must be 'topk' or 'penalty', got {enforcement!r}")
+        if mask_mode not in ("hard", "soft"):
+            raise ValueError(f"mask_mode must be 'hard' or 'soft', got {mask_mode!r}")
+        if ste not in ("threshold", "sigmoid"):
+            raise ValueError(f"ste must be 'threshold' or 'sigmoid', got {ste!r}")
+
+        self.num_patches = num_patches
+        self.embed_dim = embed_dim
+        self.grid_size = tuple(grid_size)
+        if self.grid_size[0] * self.grid_size[1] != num_patches:
+            raise ValueError(
+                f"grid_size {self.grid_size} does not tile {num_patches} patches"
+            )
+        self.ratio_schedule = ratio_schedule
+        self.learned_fraction = learned_fraction
+        self.enforcement = enforcement
+        self.mask_mode = mask_mode
+        self.penalty_weight = penalty_weight
+        self.gumbel = gumbel
+        self.tau = tau
+        self.ste = ste
+
+    # -- subclass hooks -------------------------------------------------------
+
+    @abstractmethod
+    def score(self, tokens: torch.Tensor, ctx: dict) -> torch.Tensor:
+        """Per-patch mask scores (B, N). Higher = more likely to be masked."""
+
+    def select(self, scores: torch.Tensor, k: int, ctx: dict) -> torch.Tensor:
+        """Choose exactly k patches from `scores`. Returns a hard (B, N) mask.
+
+        Overridden by sources whose selection is structured (block, grid) rather
+        than a ranking. Whatever the override does, it must return exactly k
+        ones per row -- `_check_budget` asserts it.
+        """
+        return _exact_topk(scores, k, gumbel=self.gumbel and self.training)
+
+    # -- shared machinery -----------------------------------------------------
+
+    def forward(self, tokens: torch.Tensor, epoch: int, ctx: Optional[dict] = None) -> MaskOutput:
+        # `ctx or {}` would substitute a fresh dict for an empty one, so a
+        # subclass that writes into ctx and reads it back after super().forward()
+        # would silently lose the value. Bind by identity instead.
+        ctx = {} if ctx is None else ctx
+        batch, num_patches, _ = tokens.shape
+        if num_patches != self.num_patches:
+            raise ValueError(
+                f"{self.registry_name}: expected {self.num_patches} patches, "
+                f"got {num_patches}"
+            )
+
+        ratio_target = self.ratio_schedule.at(epoch)
+        scores = self.score(tokens, ctx)
+        if scores.shape != (batch, num_patches):
+            raise ValueError(
+                f"{self.registry_name}.score returned {tuple(scores.shape)}, "
+                f"expected {(batch, num_patches)}"
+            )
+
+        if self.enforcement == "topk":
+            mask_value, is_masked = self._enforce_topk(scores, epoch, ctx)
+            aux_loss = scores.new_zeros(())
+        else:
+            mask_value, is_masked, aux_loss = self._enforce_penalty(scores, ratio_target)
+
+        return MaskOutput(
+            mask_value=mask_value,
+            is_masked=is_masked,
+            scores=scores.detach(),
+            aux_loss=aux_loss,
+            ratio_target=ratio_target,
+        )
+
+    def _enforce_topk(self, scores: torch.Tensor, epoch: int, ctx: dict):
+        """Exactly k = round(r(t) * N) patches masked, always."""
+        k = self.ratio_schedule.num_masked(epoch, self.num_patches)
+
+        # The learned/random split of the budget. Only learned sources have a
+        # curriculum; for everything else k_learned == k and the branch is inert.
+        # Either way the TOTAL is k, so the realized ratio is identical across
+        # sources by construction -- that is the invariant this project needs.
+        if self.is_learned and self.learned_fraction is not None:
+            k_learned = self.learned_fraction.num_learned(epoch, k)
+        else:
+            k_learned = k
+
+        if k_learned > 0:
+            hard = self.select(scores, k_learned, ctx)
+        else:
+            hard = torch.zeros_like(scores)
+
+        k_random = k - k_learned
+        if k_random > 0:
+            hard = hard + _random_fill(hard, k_random)
+
+        _check_budget(hard, k, self.registry_name)
+
+        soft = self._surrogate(scores, k)
+        if self.mask_mode == "hard":
+            mask_value = hard + (soft - soft.detach())
+        else:
+            # Soft path: a continuous m reaches the encoder, so a fraction of the
+            # original token survives into z_tilde. This is the leak the hard
+            # path closes; it exists to be shown failing, not to be used.
+            mask_value = soft
+        return mask_value, hard.detach()
+
+    def _enforce_penalty(self, scores: torch.Tensor, ratio_target: float):
+        """No budget by construction. mean(m) is pulled toward r(t) by a penalty,
+        so the realized ratio is free to drift -- including to zero."""
+        if self.gumbel and self.training:
+            mask_prob = _gumbel_sigmoid(scores, self.tau)
+        else:
+            mask_prob = torch.sigmoid(scores / self.tau)
+
+        hard = (mask_prob > 0.5).float()
+        if self.mask_mode == "hard":
+            mask_value = hard + (mask_prob - mask_prob.detach())
+        else:
+            mask_value = mask_prob
+
+        aux_loss = self.penalty_weight * (mask_prob.mean() - ratio_target) ** 2
+        return mask_value, hard.detach(), aux_loss
+
+    def _surrogate(self, scores: torch.Tensor, k: int) -> torch.Tensor:
+        """Differentiable stand-in for the top-k selection.
+
+        'threshold' centres a sigmoid on the k-th largest score, so the surrogate
+        is a relaxation of the actual selection event and the gradient is largest
+        for patches near the decision boundary -- the ones whose selection could
+        plausibly flip.
+
+        'sigmoid' is the predecessor repo's estimator: a plain elementwise
+        sigmoid, unrelated to the threshold, giving every patch the same
+        gradient shape whether or not it was selected. Kept so its runs can be
+        reproduced, not because it is correct.
+        """
+        scores_f32 = scores.float()
+        if self.ste == "sigmoid":
+            return torch.sigmoid(scores_f32 / self.tau).to(scores.dtype)
+        k_eff = max(1, min(k, self.num_patches))
+        threshold = torch.topk(scores_f32, k_eff, dim=-1).values[..., -1:].detach()
+        return torch.sigmoid((scores_f32 - threshold) / self.tau).to(scores.dtype)
+
+    def extra_repr(self) -> str:
+        return (f"source={self.registry_name}, enforcement={self.enforcement}, "
+                f"mask_mode={self.mask_mode}, ste={self.ste}, tau={self.tau}, "
+                f"{self.ratio_schedule.describe()}")
+
+
+# --------------------------------------------------------------------------- #
+# Selection primitives
+# --------------------------------------------------------------------------- #
+
+def _exact_topk(scores: torch.Tensor, k: int, gumbel: bool = False) -> torch.Tensor:
+    """Hard (B, N) mask with exactly k ones per row.
+
+    Scatter on the top-k indices rather than thresholding with `>=`: a threshold
+    comparison selects more than k rows whenever scores tie, which under fp16 is
+    not rare and would silently break the ratio guarantee.
+
+    The top-k runs in float32. Under autocast the scores arrive as fp16, where
+    the Gumbel perturbation's tail can round to +/-inf and produce NaN.
+    """
+    scores_f32 = scores.float()
+    if gumbel:
+        # Perturb-and-top-k: adding Gumbel noise before an exact top-k samples k
+        # patches without replacement from softmax(scores).
+        noise = torch.rand_like(scores_f32).clamp_(1e-6, 1.0 - 1e-6)
+        scores_f32 = scores_f32 - torch.log(-torch.log(noise))
+    idx = torch.topk(scores_f32, k, dim=-1).indices
+    hard = torch.zeros_like(scores_f32)
+    hard.scatter_(1, idx, 1.0)
+    return hard.to(scores.dtype)
+
+
+def _random_fill(hard: torch.Tensor, k_random: int) -> torch.Tensor:
+    """Draw k_random additional patches uniformly from the complement of `hard`."""
+    with torch.no_grad():
+        noise = torch.rand_like(hard.float())
+        noise = noise.masked_fill(hard.bool(), -1.0)
+        idx = torch.topk(noise, k_random, dim=-1).indices
+        fill = torch.zeros_like(hard)
+        fill.scatter_(1, idx, 1.0)
+    return fill
+
+
+def _gumbel_sigmoid(logits: torch.Tensor, tau: float) -> torch.Tensor:
+    """Binary-concrete relaxation: sigmoid((logits + Logistic(0,1)) / tau).
+
+    The logistic noise is the difference of two Gumbels, which is what makes this
+    the two-category Gumbel-softmax written in one dimension.
+    """
+    logits_f32 = logits.float()
+    u = torch.rand_like(logits_f32).clamp_(1e-6, 1.0 - 1e-6)
+    logistic_noise = torch.log(u) - torch.log1p(-u)
+    return torch.sigmoid((logits_f32 + logistic_noise) / tau).to(logits.dtype)
+
+
+def _check_budget(hard: torch.Tensor, k: int, name: str) -> None:
+    """The ratio guarantee, asserted where it is produced rather than trusted.
+
+    This is cheap (one sum over a (B, N) byte-valued tensor) and it is the single
+    invariant the whole comparison rests on, so it runs in every forward pass
+    rather than behind a debug flag.
+    """
+    counts = hard.sum(dim=-1)
+    if not torch.all(counts == k):
+        raise RuntimeError(
+            f"{name}: mask budget violated -- expected exactly {k} masked patches "
+            f"per sample, got min={counts.min().item():.0f} "
+            f"max={counts.max().item():.0f}. The realized ratio must match r(t) "
+            f"for every mask source or the baselines are not comparable."
+        )

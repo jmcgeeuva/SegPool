@@ -1,0 +1,214 @@
+"""Ports of prior masking policies into this project's MaskGenerator interface.
+
+These are ports, not vendored code. Each policy is re-expressed as a `score()`
+(and where the selection is not a plain ranking, a `select()`), so it consumes
+the same r(t) schedule and the same budget enforcement as every other arm. That
+is what makes them comparisons under matched conditions rather than numbers
+copied from a paper trained under a different recipe. The original authors'
+repositories live under baselines/ and are run standalone for reference numbers.
+
+Every deviation from the published method is stated in the class docstring.
+
+    attmask_high / attmask_hint
+        Kakogeorgiou et al., "What to Hide from Your Students: Attention-Guided
+        Masked Image Modeling", ECCV 2022.
+    hpm
+        Wang et al., "Hard Patch Mining for Masked Image Modeling", CVPR 2023.
+"""
+
+from __future__ import annotations
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .base import MASK_GENERATORS, MaskGenerator, _exact_topk, register_mask_generator
+from .learned import LearnedMaskBase
+
+
+class _AttMaskBase(MaskGenerator):
+    """Attention-guided masking.
+
+    AttMask ranks patches by the attention the [CLS] token pays to them in the
+    last block, averaged over heads, and masks the most-attended ones. The
+    original computes this from the momentum TEACHER of a self-distillation
+    setup (DINO / iBOT). There is no teacher here -- this is unimodal MAE-style
+    pretraining -- so the attention comes from an extra no-grad forward pass of
+    the encoder itself over the UNMASKED tokens. That is the closest available
+    analogue: attention over a complete image, from a network that is not being
+    updated by this pass.
+
+    The model runs that pass and supplies the map as ctx['cls_attention'];
+    `requires_cls_attention` is the flag it checks.
+    """
+
+    is_learned = False
+    requires_cls_attention = True
+
+    def score(self, tokens: torch.Tensor, ctx: dict) -> torch.Tensor:
+        attention = ctx.get("cls_attention")
+        if attention is None:
+            raise ValueError(
+                f"{self.registry_name!r} needs ctx['cls_attention'] -- the encoder's "
+                f"[CLS]-to-patch attention over the unmasked image. The model sets "
+                f"this when the generator declares requires_cls_attention."
+            )
+        if attention.shape != tokens.shape[:2]:
+            raise ValueError(
+                f"cls_attention {tuple(attention.shape)} does not match the patch "
+                f"grid {tuple(tokens.shape[:2])}"
+            )
+        return attention.float()
+
+
+@register_mask_generator("attmask_high")
+class AttMaskHigh(_AttMaskBase):
+    """AttMask-High: mask the k most-attended patches.
+
+    Hides whatever the encoder currently considers most informative, forcing
+    reconstruction from context rather than from the discriminative region.
+    """
+
+
+@register_mask_generator("attmask_hint")
+class AttMaskHint(_AttMaskBase):
+    """AttMask-Hint: mask the most-attended patches but leave a few of them visible.
+
+    The paper's observation is that hiding an object completely can make the task
+    unsolvable rather than merely hard, so a small random subset of the
+    highly-attended patches is revealed as a hint. Implemented by dropping those
+    patches out of contention and letting the shared top-k pull in the next
+    most-attended patches to keep the budget at exactly k.
+
+    hint_ratio is a fraction of the mask budget k, following the paper's
+    convention of a small percentage (default 10%).
+    """
+
+    def __init__(self, *, hint_ratio: float = 0.10, **kwargs):
+        super().__init__(**kwargs)
+        if not 0.0 <= hint_ratio < 1.0:
+            raise ValueError(f"hint_ratio must be in [0, 1), got {hint_ratio}")
+        self.hint_ratio = hint_ratio
+
+    def select(self, scores: torch.Tensor, k: int, ctx: dict) -> torch.Tensor:
+        num_hints = int(round(self.hint_ratio * k))
+        if num_hints == 0:
+            return _exact_topk(scores, k, gumbel=self.gumbel and self.training)
+
+        scores_f32 = scores.float()
+        top_idx = torch.topk(scores_f32, k, dim=-1).indices           # (B, k)
+        # Randomly choose which of the top-k become hints, then remove them from
+        # contention so the top-k below reaches further down the attention
+        # ranking and the budget still lands on exactly k.
+        hint_slot = torch.topk(torch.rand_like(top_idx, dtype=torch.float32),
+                               num_hints, dim=-1).indices
+        hint_idx = top_idx.gather(1, hint_slot)
+        revealed = scores_f32.scatter(1, hint_idx, float("-inf"))
+        return _exact_topk(revealed, k, gumbel=False).to(scores.dtype)
+
+
+@register_mask_generator("hpm")
+class HardPatchMining(LearnedMaskBase):
+    """Hard Patch Mining: mask the patches whose reconstruction loss is predicted
+    to be highest.
+
+    HPM trains an auxiliary predictor of the per-patch reconstruction loss and
+    masks the patches it scores hardest, under an easy-to-hard curriculum. The
+    predictor is trained on the RELATIVE ordering of losses rather than their
+    absolute values, because the loss scale drifts over training while the
+    ranking is what the masking decision actually consumes.
+
+    Two documented deviations from the paper:
+
+    1. The paper's predictor sits on the decoder and is supervised on every patch
+       via a full reconstruction. Here it is a `MaskGenerator` like every other
+       source, sitting on the encoder's patch embeddings, and it is supervised
+       only on the patches that were actually masked this step -- those are the
+       ones with a measured reconstruction error. This keeps HPM inside the same
+       interface as its competitors, which is the point of the port; it means the
+       predictor sees a biased sample of patches, and that bias is itself a
+       function of the policy. Stated rather than hidden.
+
+    2. The paper's easy-to-hard curriculum is not reimplemented here, because
+       this project already has it: `learned_fraction` rho(t) interpolates
+       between a random mask and a fully policy-driven one, which is the same
+       mechanism. Running `hpm` with the curriculum schedule reproduces the
+       intent; running it with rho = 1 gives the ablated, always-hard version.
+       This unification is a claim the code makes, not just the write-up.
+
+    The relative-ranking objective is a pairwise BCE over patches within each
+    sample: sigma(pred_i - pred_j) should match 1[loss_i > loss_j].
+    """
+
+    def __init__(self, *, arch: str = "self_attn", aux_weight: float = 1.0,
+                 max_pairs: int = 256, **kwargs):
+        if arch not in ("mlp", "self_attn", "unet"):
+            raise ValueError(f"hpm arch must be mlp|self_attn|unet, got {arch!r}")
+        self._arch = arch
+        super().__init__(**kwargs)
+        self.aux_weight = aux_weight
+        self.max_pairs = max_pairs
+
+    def _build_body(self, dim: int, num_heads: int) -> nn.Module:
+        """Reuse whichever learned body the config asks for.
+
+        The difficulty predictor is a scorer like any other; what distinguishes
+        HPM is the ranking objective that supervises it, not the architecture.
+        Sharing the bodies with the learned arms means an `hpm` vs `self_attn`
+        comparison isolates the objective rather than confounding it with
+        capacity.
+        """
+        return MASK_GENERATORS[self._arch](
+            num_patches=self.num_patches, embed_dim=self.embed_dim,
+            grid_size=self.grid_size, ratio_schedule=self.ratio_schedule,
+            hidden_dim=dim, num_heads=num_heads,
+        ).body
+
+    def _apply_body(self, h: torch.Tensor) -> torch.Tensor:
+        if self._arch != "unet":
+            return self.body(h)
+        batch, num_patches, dim = h.shape
+        height, width = self.grid_size
+        grid = h.transpose(1, 2).reshape(batch, dim, height, width)
+        grid = self.body(grid)
+        return grid.reshape(batch, dim, num_patches).transpose(1, 2)
+
+    def forward(self, tokens: torch.Tensor, epoch: int, ctx=None):
+        ctx = ctx if ctx is not None else {}
+        out = super().forward(tokens, epoch, ctx)
+        target = ctx.get("recon_per_patch")
+        target_mask = ctx.get("recon_per_patch_valid")
+        if target is not None and self.training:
+            predicted = self.score(tokens, ctx)
+            out.aux_loss = out.aux_loss + self.aux_weight * self._ranking_loss(
+                predicted, target.detach(), target_mask
+            )
+        return out
+
+    def _ranking_loss(self, predicted: torch.Tensor, target: torch.Tensor,
+                      valid: torch.Tensor | None) -> torch.Tensor:
+        """Pairwise BCE on the predicted ordering of per-patch losses.
+
+        Pairs are formed by shuffling the patch axis and pairing each patch with
+        its partner in the shuffle, capped at `max_pairs` pairs per sample -- an
+        all-pairs objective is N^2 = 38k comparisons per sample at 196 patches
+        and buys nothing over a random subsample of the same distribution.
+        """
+        batch, num_patches = predicted.shape
+        num_pairs = min(self.max_pairs, num_patches)
+        perm = torch.argsort(torch.rand_like(predicted), dim=-1)[:, :num_pairs]
+        partner = torch.argsort(torch.rand_like(predicted), dim=-1)[:, :num_pairs]
+
+        pred_gap = predicted.gather(1, perm) - predicted.gather(1, partner)
+        true_gap = target.gather(1, perm) - target.gather(1, partner)
+        label = (true_gap > 0).to(pred_gap.dtype)
+
+        weight = None
+        if valid is not None:
+            weight = (valid.gather(1, perm) * valid.gather(1, partner)).to(pred_gap.dtype)
+            if weight.sum() == 0:
+                return predicted.new_zeros(())
+        return F.binary_cross_entropy_with_logits(
+            pred_gap, label, weight=weight,
+            reduction="sum" if weight is not None else "mean",
+        ) / (weight.sum() if weight is not None else 1.0)

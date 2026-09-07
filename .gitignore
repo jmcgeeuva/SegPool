@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+runs/
+workdir/
+logs/
+wandb/
+outputs/
+*.pt
+*.pth
+*.ckpt
+.DS_Store
+baselines/*/
+!baselines/*/README.md

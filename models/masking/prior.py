@@ -75,34 +75,52 @@ class AttMaskHint(_AttMaskBase):
     """AttMask-Hint: mask the most-attended patches but leave a few of them visible.
 
     The paper's observation is that hiding an object completely can make the task
-    unsolvable rather than merely hard, so a small random subset of the
-    highly-attended patches is revealed as a hint. Implemented by dropping those
-    patches out of contention and letting the shared top-k pull in the next
-    most-attended patches to keep the budget at exactly k.
+    unsolvable rather than merely hard, so a small random subset of the MOST
+    attended tokens is revealed as a hint about what is there.
 
-    hint_ratio is a fraction of the mask budget k, following the paper's
-    convention of a small percentage (default 10%).
+    Faithful to the reference implementation in two details that are easy to get
+    wrong (baselines/attmask/attmask.py):
+
+    - Hints are drawn from the top `show_max` fraction of tokens by attention,
+      NOT uniformly from the whole masked set. Revealing a random masked patch
+      is not a hint about the object; revealing one of the most salient ones is.
+    - The number revealed is `show_max * mask_ratio * N`, i.e. the reference's
+      `show_ratio = show_max * pred_ratio` -- 10% of the mask budget at the
+      defaults, drawn from a pool that is 10% of all tokens.
+
+    One required deviation: the reference simply unmasks the hints, so its
+    realized ratio drops below the nominal one. Here the revealed patches are
+    removed from contention and the shared top-k pulls in the next most-attended
+    patches instead, keeping the budget at exactly k. Without that, this arm
+    would mask fewer patches than every other arm and the comparison would carry
+    the very confound this project is built to remove.
     """
 
-    def __init__(self, *, hint_ratio: float = 0.10, **kwargs):
+    def __init__(self, *, show_max: float = 0.10, hint_ratio: float | None = None,
+                 **kwargs):
         super().__init__(**kwargs)
-        if not 0.0 <= hint_ratio < 1.0:
-            raise ValueError(f"hint_ratio must be in [0, 1), got {hint_ratio}")
+        if not 0.0 < show_max <= 1.0:
+            raise ValueError(f"show_max must be in (0, 1], got {show_max}")
+        self.show_max = show_max
+        # hint_ratio overrides the reference's show_max * mask_ratio coupling,
+        # for an ablation on how much of the object to reveal.
         self.hint_ratio = hint_ratio
 
     def select(self, scores: torch.Tensor, k: int, ctx: dict) -> torch.Tensor:
-        num_hints = int(round(self.hint_ratio * k))
-        if num_hints == 0:
+        fraction = self.hint_ratio if self.hint_ratio is not None else self.show_max
+        num_hints = int(fraction * k)
+        pool_size = max(num_hints, int(self.show_max * self.num_patches))
+        if num_hints == 0 or pool_size == 0:
             return _exact_topk(scores, k, gumbel=self.gumbel and self.training)
 
         scores_f32 = scores.float()
-        top_idx = torch.topk(scores_f32, k, dim=-1).indices           # (B, k)
-        # Randomly choose which of the top-k become hints, then remove them from
-        # contention so the top-k below reaches further down the attention
-        # ranking and the budget still lands on exactly k.
-        hint_slot = torch.topk(torch.rand_like(top_idx, dtype=torch.float32),
-                               num_hints, dim=-1).indices
-        hint_idx = top_idx.gather(1, hint_slot)
+        pool_idx = torch.topk(scores_f32, min(pool_size, self.num_patches),
+                              dim=-1).indices                          # (B, pool)
+        # Sample without replacement from the most-attended pool, as the
+        # reference does with multinomial over its top mask.
+        slot = torch.topk(torch.rand(pool_idx.shape, device=scores.device),
+                          num_hints, dim=-1).indices
+        hint_idx = pool_idx.gather(1, slot)
         revealed = scores_f32.scatter(1, hint_idx, float("-inf"))
         return _exact_topk(revealed, k, gumbel=False).to(scores.dtype)
 

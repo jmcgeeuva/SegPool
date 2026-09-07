@@ -24,14 +24,28 @@ def init_distributed() -> tuple[int, int, int]:
     rank = int(os.environ["RANK"])
     world = int(os.environ["WORLD_SIZE"])
     local = int(os.environ.get("LOCAL_RANK", 0))
-    torch.cuda.set_device(local)
-    dist.init_process_group(backend="nccl", init_method="env://")
-    dist.barrier()
+    device = torch.device(f"cuda:{local}")
+    torch.cuda.set_device(device)
+    # Bind the process group to this rank's device. Without it NCCL warns that
+    # the device mapping is unknown and guesses at barrier time, which it says
+    # can hang if the guess is wrong -- not a risk worth carrying on a job that
+    # holds four GPUs for hours.
+    dist.init_process_group(backend="nccl", init_method="env://", device_id=device)
+    dist.barrier(device_ids=[local])
     return rank, world, local
 
 
 def cleanup_distributed() -> None:
+    """Tear the process group down explicitly.
+
+    Letting the interpreter collect it warns and, per the PyTorch note, can in
+    rare cases let one rank exit while another is still waiting on a collective.
+    Synchronise first so any in-flight NCCL work has landed.
+    """
     if dist.is_available() and dist.is_initialized():
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        dist.barrier()
         dist.destroy_process_group()
 
 

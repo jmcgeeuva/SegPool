@@ -180,52 +180,61 @@ def ssim(pred: torch.Tensor, target: torch.Tensor, window_size: int = 11,
 @torch.no_grad()
 def reconstruction_metrics(model, loader: DataLoader, device: torch.device,
                            epoch: int = 0, max_batches: int = 0) -> dict:
-    """PSNR and SSIM of the reconstruction, over MASKED patches only.
+    """PSNR and SSIM of the reconstruction. PSNR over MASKED pixels only.
 
-    Two things make these numbers less comparable than they look, and both are
-    why this is a supporting metric:
+    Both are computed in [0, 1] RGB space: the prediction is returned from
+    per-patch standardised space using the RAW patch statistics the model
+    carries out of its forward pass, then the ImageNet normalisation is undone.
 
-    - PSNR is computed over the masked region only, so it moves with the mask
-      ratio. r(t) is shared across arms at a given epoch, which makes an
+    An earlier version took those statistics from the model's `target`, which is
+    itself already standardised -- so the inversion was a no-op and PSNR was
+    measured on standardised values scaled by a stray constant. Every
+    reconstruction number produced before this fix is wrong.
+
+    Two caveats keep these as supporting metrics rather than headline ones:
+
+    - Un-standardising the prediction hands it the target's own per-patch mean
+      and standard deviation, which the model never predicted. The numbers are
+      therefore optimistic by construction.
+    - PSNR is measured over the masked region only, so it moves with the mask
+      ratio. r(t) is shared across arms at a given epoch, which keeps an
       arm-to-arm comparison valid, but an epoch-to-epoch curve mixes fidelity
       with ratio.
-    - Under norm_pix_loss the prediction is in per-patch standardised space and
-      is un-standardised with the target's own statistics for display, which
-      hands the reconstruction information the model never predicted.
     """
     from data.datasets import IMAGENET_MEAN, IMAGENET_STD
+    from models.patchify import unpatchify_scalar
+
     model.eval()
     core = model.module if hasattr(model, "module") else model
     mean = torch.tensor(IMAGENET_MEAN, device=device).view(1, 3, 1, 1)
     std = torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1)
 
-    total_psnr = total_ssim = total_masked_mse = 0.0
+    total_psnr = total_ssim = total_mse = 0.0
     count = 0
     for index, batch in enumerate(loader):
         if max_batches and index >= max_batches:
             break
         images = (batch[0] if isinstance(batch, (list, tuple)) else batch).to(device)
         out = core(images, epoch=epoch)
-        pred, target = out["pred"].float(), out["target"].float()
         is_masked = out["mask_out"].is_masked.float()
 
-        if core.norm_pix_loss:
-            patch_mean = target.mean(dim=-1, keepdim=True)
-            patch_std = target.std(dim=-1, keepdim=True, unbiased=False)
-            pred = pred * (patch_std + 1e-6) + patch_mean
-            target = target * (patch_std + 1e-6) + patch_mean
-
-        # Masked-region MSE in patch space, then PSNR against a [0, 1] data range
-        # after undoing the ImageNet normalisation.
-        per_patch_mse = ((pred - target) ** 2).mean(dim=-1)
-        masked_mse = ((per_patch_mse * is_masked).sum(dim=-1)
-                      / is_masked.sum(dim=-1).clamp_min(1.0))
-        masked_mse = masked_mse * (std.mean() ** 2)
-        total_psnr += float((10.0 * torch.log10(1.0 / masked_mse.clamp_min(1e-10))).sum())
-        total_masked_mse += float(masked_mse.sum())
-
+        # Standardised patches -> normalised-image patches -> [0, 1] RGB images.
+        pred = core.to_pixel_space(out["pred"].float(),
+                                   out["patch_mean"], out["patch_std"])
+        target = core.to_pixel_space(out["target"].float(),
+                                     out["patch_mean"], out["patch_std"])
         pred_image = (unpatchify(pred, core.patch_size, core.grid_size) * std + mean).clamp(0, 1)
         target_image = (unpatchify(target, core.patch_size, core.grid_size) * std + mean).clamp(0, 1)
+
+        # Per-image MSE over masked pixels only, in [0, 1] space, so PSNR against
+        # a data range of 1.0 is the standard quantity rather than a rescaled one.
+        pixel_mask = unpatchify_scalar(is_masked, core.patch_size, core.grid_size)
+        squared_error = ((pred_image - target_image) ** 2 * pixel_mask).sum(dim=(1, 2, 3))
+        counted = (pixel_mask.sum(dim=(1, 2, 3)) * pred_image.shape[1]).clamp_min(1.0)
+        per_image_mse = squared_error / counted
+
+        total_mse += float(per_image_mse.sum())
+        total_psnr += float((10.0 * torch.log10(1.0 / per_image_mse.clamp_min(1e-10))).sum())
         total_ssim += float(ssim(pred_image, target_image).sum())
         count += images.shape[0]
 
@@ -233,7 +242,7 @@ def reconstruction_metrics(model, loader: DataLoader, device: torch.device,
     return {
         "recon/psnr_masked": total_psnr / count,
         "recon/ssim": total_ssim / count,
-        "recon/mse_masked": total_masked_mse / count,
+        "recon/mse_masked": total_mse / count,
     }
 
 

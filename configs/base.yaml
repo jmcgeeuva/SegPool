@@ -14,6 +14,14 @@ model:
   # Random init, not ImageNet-pretrained. Pretrained weights already encode
   # what is salient, which is most of what a mask policy is meant to discover;
   # starting from them would hand every learned arm the answer.
+  #
+  # To start from pretrained weights the TAG must be named explicitly -- an
+  # untagged name resolves to timm's current default, which drifts across
+  # releases (in timm 1.0.19 `vit_base_patch16_224` is augreg2_in21k_ft_in1k,
+  # not the augreg_in21k_ft_in1k the predecessor work used). ViTEncoder refuses
+  # an untagged name when pretrained is set. Options:
+  #   name: vit_base_patch16_224.augreg_in21k_ft_in1k   # what MaskVLM used
+  #   name: vit_base_patch16_224.mae                    # MAE self-supervised
   pretrained: false
   decoder_dim: 512
   decoder_depth: 4            # MAE uses 8; halved to buy back seed replication

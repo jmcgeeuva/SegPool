@@ -29,15 +29,21 @@ class ViTEncoder(nn.Module):
     """timm ViT split so masking can happen between patch embedding and blocks.
 
     Args:
-        model_name : timm model. The weights tag is pinned in the configs rather
-                     than left to timm's default, which changes across releases
-                     and would make a run unreproducible.
+        model_name : timm model. When `pretrained` is set, the weights TAG must be
+                     given explicitly (e.g. `vit_base_patch16_224.mae`) -- an
+                     untagged name resolves to whatever timm currently considers
+                     default, which changes across releases. In timm 1.0.19
+                     `vit_base_patch16_224` resolves to `augreg2_in21k_ft_in1k`,
+                     a later recipe than the `augreg_in21k_ft_in1k` the
+                     predecessor multimodal work used. Two runs a year apart
+                     would silently start from different weights.
         img_size   : input resolution; the positional embedding is resampled if
                      it differs from the checkpoint's.
         pretrained : ImageNet-pretrained init. FALSE is the right default for a
                      masking study -- pretrained weights already encode what is
                      salient, which is most of what the mask policy is supposed
-                     to be discovering.
+                     to be discovering, so starting from them hands every
+                     learned arm part of the answer.
     """
 
     def __init__(
@@ -49,6 +55,14 @@ class ViTEncoder(nn.Module):
         drop_path_rate: float = 0.0,
     ):
         super().__init__()
+        if pretrained and "." not in model_name:
+            raise ValueError(
+                f"model.pretrained is true but model.name={model_name!r} carries no "
+                f"weights tag, so timm would pick its current default and the run "
+                f"would not be reproducible across timm versions. Name the tag, "
+                f"e.g. '{model_name}.augreg_in21k_ft_in1k' (what the predecessor "
+                f"multimodal work used) or '{model_name}.mae' (MAE self-supervised)."
+            )
         self.vit = timm.create_model(
             model_name, pretrained=pretrained, img_size=img_size,
             patch_size=patch_size, drop_path_rate=drop_path_rate, num_classes=0,

@@ -12,6 +12,7 @@ from .base import (
     apply_mask,
     build_mask_generator,
     register_mask_generator,
+    reverse_gradient,
 )
 from .schedule import LearnedFraction, Schedule
 
@@ -26,4 +27,5 @@ __all__ = [
     "apply_mask",
     "build_mask_generator",
     "register_mask_generator",
+    "reverse_gradient",
 ]

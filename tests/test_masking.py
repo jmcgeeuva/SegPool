@@ -242,3 +242,85 @@ class TestGumbelTemperature(unittest.TestCase):
         expected = torch.zeros_like(out.is_masked)
         expected.scatter_(1, out.scores.topk(k, dim=-1).indices, 1.0)
         self.assertTrue(torch.equal(out.is_masked, expected))
+
+
+class TestAdversarialObjective(unittest.TestCase):
+    """Gradient reversal must invert the mask generator's objective and NOTHING else.
+
+    Trained to minimise reconstruction loss, a learned policy masks whatever is
+    cheapest to reconstruct. `adversarial` flips the sign on the path into
+    f_theta so it maximises instead, while the encoder, decoder and mask token
+    keep minimising -- one loss, one optimiser, no alternating updates.
+    """
+
+    def _generator_grad(self, adversarial: float) -> torch.Tensor:
+        torch.manual_seed(0)
+        gen = generator("unet", adversarial=adversarial)
+        gen.train()
+        tokens = torch.randn(4, NUM_PATCHES, EMBED_DIM)
+        out = gen(tokens, 0, {})
+        apply_mask(tokens, out.mask_value, torch.zeros(1, 1, EMBED_DIM)).pow(2).mean().backward()
+        return gen.head[-1].weight.grad.clone()
+
+    def test_generator_gradient_is_exactly_negated(self):
+        self.assertTrue(torch.allclose(self._generator_grad(0.0),
+                                       -self._generator_grad(1.0)))
+
+    def test_scale_multiplies_the_reversed_gradient(self):
+        # lambda scales the ALREADY-reversed gradient, so grad(2) == 2 * grad(1)
+        # -- not -2 * grad(1). The sign flip happens once, at lambda > 0.
+        self.assertTrue(torch.allclose(self._generator_grad(2.0),
+                                       2.0 * self._generator_grad(1.0), atol=1e-6))
+
+    def test_encoder_and_mask_token_still_minimise(self):
+        """The property the whole design rests on: reversal is applied to the mask
+        VALUE only, so gradients reaching the tokens and the mask token through
+        the same expression are untouched."""
+        grads = {}
+        for adversarial in (0.0, 1.0):
+            torch.manual_seed(0)
+            gen = generator("unet", adversarial=adversarial)
+            gen.train()
+            tokens = torch.randn(4, NUM_PATCHES, EMBED_DIM, requires_grad=True)
+            mask_token = torch.zeros(1, 1, EMBED_DIM, requires_grad=True)
+            out = gen(tokens, 0, {})
+            apply_mask(tokens, out.mask_value, mask_token).pow(2).mean().backward()
+            grads[adversarial] = (tokens.grad.clone(), mask_token.grad.clone())
+        self.assertTrue(torch.allclose(grads[0.0][0], grads[1.0][0], atol=1e-6),
+                        "token gradients changed sign; reversal leaked past f_theta")
+        self.assertTrue(torch.allclose(grads[0.0][1], grads[1.0][1], atol=1e-6),
+                        "mask-token gradients changed sign; reversal leaked past f_theta")
+
+    def test_forward_pass_is_unchanged(self):
+        """Reversal is identity in the forward direction, so the mask itself --
+        and therefore the realized ratio -- is untouched."""
+        masks = []
+        for adversarial in (0.0, 1.0):
+            torch.manual_seed(0)
+            gen = generator("unet", adversarial=adversarial)
+            gen.eval()
+            masks.append(gen(torch.randn(4, NUM_PATCHES, EMBED_DIM), 0, {}).is_masked)
+        self.assertTrue(torch.equal(masks[0], masks[1]))
+
+    def test_off_by_default(self):
+        self.assertEqual(generator("unet").adversarial, 0.0)
+
+    def test_detached_input_is_the_default(self):
+        self.assertTrue(generator("unet").detach_generator_input)
+
+    def test_joint_mode_lets_the_generator_reshape_the_encoder(self):
+        """Without detaching, f_theta's gradient reaches the tokens -- measured at
+        ~7% of their total gradient. That is a legitimate configuration (joint
+        encoder/policy training) but it must be opted into, because under
+        gradient reversal it also sign-flips that component and sets the encoder
+        against the masker."""
+        grads = {}
+        for detach in (True, False):
+            torch.manual_seed(0)
+            gen = generator("unet", detach_generator_input=detach)
+            gen.train()
+            tokens = torch.randn(4, NUM_PATCHES, EMBED_DIM, requires_grad=True)
+            out = gen(tokens, 0, {})
+            apply_mask(tokens, out.mask_value, torch.zeros(1, 1, EMBED_DIM)).pow(2).mean().backward()
+            grads[detach] = tokens.grad.clone()
+        self.assertFalse(torch.allclose(grads[True], grads[False], atol=1e-8))

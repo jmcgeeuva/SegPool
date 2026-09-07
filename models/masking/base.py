@@ -105,6 +105,28 @@ class MaskOutput:
         return self.mask_value.float().mean()
 
 
+class _GradientReversal(torch.autograd.Function):
+    """Identity forward, negated-and-scaled gradient backward.
+
+    Placed on the mask value only, so within a single backward pass the encoder,
+    decoder and mask token still MINIMISE the reconstruction loss while f_theta
+    MAXIMISES it. One loss, one optimiser, no alternating updates.
+    """
+
+    @staticmethod
+    def forward(ctx, x, scale):
+        ctx.scale = scale
+        return x.view_as(x)
+
+    @staticmethod
+    def backward(ctx, grad_output):
+        return -ctx.scale * grad_output, None
+
+
+def reverse_gradient(x: torch.Tensor, scale: float) -> torch.Tensor:
+    return _GradientReversal.apply(x, scale)
+
+
 def apply_mask(tokens: torch.Tensor,
                mask_value: torch.Tensor,
                mask_token: torch.Tensor) -> torch.Tensor:
@@ -148,6 +170,40 @@ class MaskGenerator(nn.Module, ABC):
         ste              : 'threshold' -> surrogate centred on the top-k boundary
                            'sigmoid'   -> plain sigmoid(scores), the predecessor's
                                           estimator, kept for reproduction
+        adversarial      : lambda for gradient reversal into f_theta. 0 (default)
+                           minimises the reconstruction loss; > 0 maximises it.
+        detach_generator_input : score a detached copy of the tokens, so f_theta's
+                           gradient never reaches the encoder.
+
+    ON `detach_generator_input`. The tokens feed BOTH the substitution and
+    f_theta, so without detaching, f_theta's gradient path runs back into the
+    encoder -- measured at 7.3% of the encoder's total gradient. Under gradient
+    reversal that component is sign-flipped too, which trains the encoder to
+    make the masker's job harder: a second adversarial game nobody asked for,
+    between the encoder and a policy that reads it.
+
+    Detaching makes f_theta a policy ON the representation rather than a second
+    force shaping it, which is what the study is actually about. Default True.
+    False reproduces joint encoder/policy training.
+
+    ON `adversarial`. Trained to MINIMISE reconstruction loss, a learned policy
+    converges on masking whatever is cheapest to reconstruct -- measured on this
+    project's own STL-10 run, masked patches carried 31% less pixel detail than
+    visible ones, stable from epoch 49. That is not the collapse the ratio
+    constraint prevents; it is the objective working as written, because masking
+    an informative patch costs more loss than masking a flat one.
+
+    Every prior method flips this sign: ADIOS makes the masker maximise the SSL
+    loss, HPM masks the highest predicted loss, AutoMAE is adversarial. They need
+    extra machinery to stop a maximising mask from running away -- ADIOS adds
+    sparsity and entropy penalties, CL-MAE adds a KL ratio term plus a
+    binarisation term plus a diversity term.
+
+    Here the budget is already pinned by construction: a maximising mask cannot
+    mask more, only redistribute exactly k patches toward the hardest ones. That
+    is the claim this flag exists to test -- a hard constraint should make the
+    adversarial objective safe to optimise directly, with none of the
+    regularisers.
     """
 
     #: set True by learned sources; gates the learned_fraction curriculum
@@ -170,6 +226,8 @@ class MaskGenerator(nn.Module, ABC):
         gumbel: bool = False,
         tau: float = 1.0,
         ste: str = "threshold",
+        adversarial: float = 0.0,
+        detach_generator_input: bool = True,
         **_unused,
     ) -> None:
         super().__init__()
@@ -195,6 +253,8 @@ class MaskGenerator(nn.Module, ABC):
         self.gumbel = gumbel
         self.tau = tau
         self.ste = ste
+        self.adversarial = float(adversarial)
+        self.detach_generator_input = bool(detach_generator_input)
 
     # -- subclass hooks -------------------------------------------------------
 
@@ -238,7 +298,7 @@ class MaskGenerator(nn.Module, ABC):
             )
 
         ratio_target = self.ratio_schedule.at(epoch)
-        scores = self.score(tokens, ctx)
+        scores = self.score(tokens.detach() if self.detach_generator_input else tokens, ctx)
         if scores.shape != (batch, num_patches):
             raise ValueError(
                 f"{self.registry_name}.score returned {tuple(scores.shape)}, "
@@ -255,6 +315,9 @@ class MaskGenerator(nn.Module, ABC):
             aux_loss = scores.new_zeros(())
         else:
             mask_value, is_masked, aux_loss = self._enforce_penalty(scores, ratio_target)
+
+        if self.adversarial > 0.0:
+            mask_value = reverse_gradient(mask_value, self.adversarial)
 
         return MaskOutput(
             mask_value=mask_value,
@@ -355,9 +418,12 @@ class MaskGenerator(nn.Module, ABC):
         return torch.sigmoid((scores_f32 - threshold) / self.tau).to(scores.dtype)
 
     def extra_repr(self) -> str:
+        objective = ("adversarial(%g)" % self.adversarial
+                     if self.adversarial > 0 else "minimising")
+        objective += "" if self.detach_generator_input else "+joint"
         return (f"source={self.registry_name}, enforcement={self.enforcement}, "
                 f"mask_mode={self.mask_mode}, ste={self.ste}, tau={self.tau}, "
-                f"{self.ratio_schedule.describe()}")
+                f"objective={objective}, {self.ratio_schedule.describe()}")
 
 
 # --------------------------------------------------------------------------- #

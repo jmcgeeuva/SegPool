@@ -61,6 +61,33 @@ def all_reduce_mean(value: float, device: torch.device) -> float:
     return float(tensor.item() / dist.get_world_size())
 
 
+def configure_dataloader_sharing(num_workers: int) -> None:
+    """Move inter-process tensor sharing off /dev/shm.
+
+    PyTorch's default 'file_descriptor' strategy passes batches between
+    DataLoader workers and the main process through POSIX shared memory. Under
+    SLURM, /dev/shm is sized against the job's --mem allocation, and with four
+    ranks x four workers each plus pin_memory it can run out mid-epoch. The
+    failure is a SIGBUS in a worker, surfacing as
+
+        RuntimeError: DataLoader worker (pid ...) is killed by signal: Bus error
+
+    which killed the `random` arm at epoch 2 of 200 while the `unet` arm survived
+    the identical request on a node with more free memory -- i.e. it is marginal
+    and node-dependent, which is the worst kind of failure to leave in place on a
+    five-hour job.
+
+    'file_system' shares through named files instead and is the standard remedy.
+    The tradeoff is that file handles can leak if a worker is killed uncleanly;
+    that is preferable to losing the run.
+
+    This changes only HOW batches move between processes, never what they
+    contain, so a run started before this fix stays comparable to one after it.
+    """
+    if num_workers > 0:
+        torch.multiprocessing.set_sharing_strategy("file_system")
+
+
 # --------------------------------------------------------------------------- #
 # Seeding
 # --------------------------------------------------------------------------- #

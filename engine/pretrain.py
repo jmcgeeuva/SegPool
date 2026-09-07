@@ -22,7 +22,8 @@ from data.datasets import build_dataset
 from engine.diagnostics import CollapseThresholds, MaskDiagnostics, MaskStability
 from engine.logging import RunLogger
 from engine.utils import (
-    CosineWithWarmup, all_reduce_mean, is_main_process, load_checkpoint, save_checkpoint,
+    CosineWithWarmup, all_reduce_mean, configure_dataloader_sharing, is_main_process,
+    load_checkpoint, save_checkpoint,
 )
 from engine.visualize import frequency_figure, mask_figure
 from models.mae import MaskedAutoencoder
@@ -90,13 +91,16 @@ def build_loader(cfg: dict, rank: int, world: int) -> tuple[DataLoader, torch.ut
         indices = torch.randperm(len(dataset), generator=generator)[:count].tolist()
         dataset = Subset(dataset, indices)
 
+    workers = int(data_cfg.get("num_workers", 8))
+    configure_dataloader_sharing(workers)
+
     sampler = DistributedSampler(dataset, num_replicas=world, rank=rank, shuffle=True) \
         if world > 1 else None
     loader = DataLoader(
         dataset, batch_size=int(data_cfg["batch_size"]), sampler=sampler,
-        shuffle=sampler is None, num_workers=int(data_cfg.get("num_workers", 8)),
+        shuffle=sampler is None, num_workers=workers,
         pin_memory=True, drop_last=True,
-        persistent_workers=int(data_cfg.get("num_workers", 8)) > 0,
+        persistent_workers=workers > 0,
     )
     return loader, dataset
 

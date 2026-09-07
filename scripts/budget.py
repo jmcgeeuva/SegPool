@@ -13,8 +13,14 @@ resolution, a masking mode -- rather than trusting these.
 Measured 2026-09-07, ViT-B/16 @ 224, batch 64, bf16, mask_source=unet,
 enforcement=topk, 1 GPU:
 
-    A100  6.18 it/s   396 img/s
-    A40   4.28 it/s   274 img/s
+    A100   6.18 it/s   396 img/s
+    A6000  4.48 it/s   287 img/s
+    A40    4.28 it/s   274 img/s
+
+The three agreed on the loss to four decimal places at matched steps (0.7609 /
+0.7610 / 0.7610 at step 90), so the arms stay comparable across GPU types --
+though a single experiment should still hold one type fixed so wall-clock
+differences do not correlate with which arm finished first.
 
 Note this codebase substitutes a mask token rather than dropping masked patches,
 so the encoder runs on all 196 tokens. MAE encodes only the visible 25%, so
@@ -26,7 +32,10 @@ from __future__ import annotations
 
 import argparse
 
-THROUGHPUT = {"a100": 396.0, "a40": 274.0, "a6000": 274.0, "b200": 700.0}
+#: MEASURED img/s, one GPU, from configs/timing.yaml. b200 and rtx_pro_6000 are
+#: deliberately absent rather than estimated -- a guessed number in a budgeting
+#: tool is worse than no number, because it gets quoted.
+THROUGHPUT = {"a100": 396.0, "a6000": 287.0, "a40": 274.0}
 
 DATASET_SIZE = {"imagenet100": 126_689, "stl10": 100_000}
 

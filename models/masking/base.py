@@ -92,6 +92,10 @@ class MaskOutput:
     ratio_target: float
     #: std(scores/tau) / GUMBEL_STD under Gumbel sampling; -1.0 when not sampling.
     policy_snr: float = -1.0
+    #: fraction of patches whose straight-through surrogate still has usable
+    #: derivative. Falls toward 1/N when the surrogate saturates and the policy
+    #: stops learning, while loss, ratio and entropy all still look healthy.
+    surrogate_active: float = 1.0
 
     @property
     def realized_ratio(self) -> torch.Tensor:
@@ -326,6 +330,7 @@ class MaskGenerator(nn.Module, ABC):
             aux_loss=aux_loss,
             ratio_target=ratio_target,
             policy_snr=self._policy_snr(scores),
+            surrogate_active=ctx.pop("_surrogate_active", 1.0),
         )
 
     def _policy_snr(self, scores: torch.Tensor) -> float:
@@ -371,6 +376,9 @@ class MaskGenerator(nn.Module, ABC):
         _check_budget(hard, k, self.registry_name)
 
         soft = self._surrogate(scores, k)
+        with torch.no_grad():
+            derivative = soft.float() * (1 - soft.float())
+            ctx["_surrogate_active"] = float((derivative > 1e-6).float().mean())
         if self.mask_mode == "hard":
             mask_value = hard + (soft - soft.detach())
         else:
@@ -408,14 +416,32 @@ class MaskGenerator(nn.Module, ABC):
         'sigmoid' is the predecessor repo's estimator: a plain elementwise
         sigmoid, unrelated to the threshold, giving every patch the same
         gradient shape whether or not it was selected. Kept so its runs can be
-        reproduced, not because it is correct.
+        reproduced, not because it is correct. It saturates the same way and is
+        not protected by the rescaling below.
+
+        THE GAP IS MEASURED IN UNITS OF THE SCORE SPREAD, not in raw units.
+        Top-k depends only on the ranking, so nothing in the loss constrains the
+        magnitude of the scores -- and left unconstrained they grow without
+        bound. On this project's first full STL-10 run they went from 0.07 to
+        2.2e5, a factor of three million, and because a raw-unit sigmoid is NOT
+        scale-invariant it saturated: by epoch 49 of 200, 99.5% of patches had
+        exactly zero surrogate derivative and only the single patch at the
+        decision boundary still received gradient. The policy froze -- overlap
+        IoU reached 1.0000 -- while every other diagnostic looked healthy, since
+        the ratio, the entropy and the loss were all fine.
+
+        Dividing by the per-sample standard deviation makes the surrogate as
+        scale-invariant as the selection it approximates, so tau is a
+        temperature in units of the score distribution rather than an absolute
+        one that silently expires.
         """
         scores_f32 = scores.float()
         if self.ste == "sigmoid":
             return torch.sigmoid(scores_f32 / self.tau).to(scores.dtype)
         k_eff = max(1, min(k, self.num_patches))
         threshold = torch.topk(scores_f32, k_eff, dim=-1).values[..., -1:].detach()
-        return torch.sigmoid((scores_f32 - threshold) / self.tau).to(scores.dtype)
+        scale = scores_f32.std(dim=-1, keepdim=True).detach().clamp_min(1e-6)
+        return torch.sigmoid((scores_f32 - threshold) / (self.tau * scale)).to(scores.dtype)
 
     def extra_repr(self) -> str:
         objective = ("adversarial(%g)" % self.adversarial

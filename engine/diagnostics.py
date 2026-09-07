@@ -43,6 +43,14 @@ class CollapseThresholds:
         absolute threshold that admits the second flags the first as collapsed
         while it is working perfectly well. On the relative measure those are
         0.59 and 1.26, against 3e-7 for a genuinely degenerate scorer.
+    min_surrogate_active: fraction of patches whose straight-through surrogate
+        still has usable derivative. Top-k depends only on the ranking, so
+        nothing constrains the magnitude of the scores; left unchecked they grow
+        without bound and a raw-unit sigmoid surrogate saturates. On the first
+        full STL-10 run the scores went from 0.07 to 2.2e5 and by epoch 49 of 200
+        only the single patch at the decision boundary still received gradient --
+        while loss, ratio and entropy all looked healthy the whole way. 0.05
+        is well above the 1/N floor that total saturation produces.
     min_policy_snr: std(scores/tau) / GUMBEL_STD under Gumbel sampling. Below
         this, the Gumbel noise rather than the policy is deciding which patches
         get masked, and a learned arm is silently behaving like `random` while
@@ -54,6 +62,7 @@ class CollapseThresholds:
     min_frequency_entropy: float = 0.80
     min_score_spread: float = 0.01
     min_policy_snr: float = 0.25
+    min_surrogate_active: float = 0.05
 
 
 @dataclass
@@ -83,6 +92,7 @@ class MaskDiagnostics:
         self._target_sum = z()
         self._score_std_sum = z()
         self._score_spread_sum = z()
+        self._surrogate_active_sum = z()
         self._content_rho_sum = z()
         self._content_steps = z()
         self._var_masked_sum = z()
@@ -139,6 +149,7 @@ class MaskDiagnostics:
         self._samples += batch
         self._steps += 1
         self._ratio_sum += is_masked.mean()
+        self._surrogate_active_sum += float(getattr(mask_out, 'surrogate_active', 1.0))
         self._soft_ratio_sum += mask_out.mask_value.detach().double().mean()
         self._target_sum += float(mask_out.ratio_target)
         if mask_out.scores is not None:
@@ -161,6 +172,7 @@ class MaskDiagnostics:
                        self._ratio_sum, self._soft_ratio_sum,
                        self._target_sum, self._score_std_sum,
                        self._score_spread_sum, self._snr_sum, self._snr_steps,
+                       self._surrogate_active_sum,
                        self._content_rho_sum, self._content_steps,
                        self._var_masked_sum, self._var_visible_sum):
             dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
@@ -193,6 +205,7 @@ class MaskDiagnostics:
             # -1 = deterministic top-k, no sampling noise to compete with.
             "mask/policy_snr": (float(self._snr_sum / self._snr_steps)
                                 if float(self._snr_steps) > 0 else -1.0),
+            "mask/surrogate_active": float(self._surrogate_active_sum / steps),
             "mask/content_rho": (float(self._content_rho_sum / self._content_steps)
                                  if float(self._content_steps) > 0 else 0.0),
             "mask/variance_ratio": (float(self._var_masked_sum
@@ -230,6 +243,16 @@ class MaskDiagnostics:
                 f"< {self.thresholds.min_frequency_entropy}: the policy is masking "
                 f"nearly the same patches every step"
             )
+        active = summary.get("mask/surrogate_active", 1.0)
+        if active < self.thresholds.min_surrogate_active:
+            warnings.append(
+                f"surrogate active fraction {active:.4f} < "
+                f"{self.thresholds.min_surrogate_active}: the straight-through "
+                f"estimator has saturated and almost no patch receives gradient, "
+                f"so the policy has stopped learning even though the ratio, "
+                f"entropy and loss all look healthy"
+            )
+
         snr = summary.get("mask/policy_snr", -1.0)
         if 0.0 <= snr < self.thresholds.min_policy_snr:
             warnings.append(

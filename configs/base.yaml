@@ -110,6 +110,7 @@ diagnostics:
     # scorer's are logits). See engine/diagnostics.CollapseThresholds.
     min_score_spread: 0.01
     min_policy_snr: 0.25
+    min_surrogate_active: 0.05
 
 logging:
   wandb: true

@@ -1,0 +1,187 @@
+"""Mask diagnostics, aimed squarely at the collapse question.
+
+A reviewer asked what structurally prevents the mask from converging to "mask
+nothing". The answer has to be a mechanism in the code AND a figure, so these
+metrics exist to produce that figure. The headline one is `realized_ratio`
+against `ratio_target` over epochs: a collapsing run and a non-collapsing run
+plotted side by side answer the question faster than a paragraph does.
+
+Under `enforcement='topk'` the realized ratio equals r(t) by construction, so
+that curve is flat-on-target by design -- that IS the result, and the comparison
+plot is against an `enforcement='penalty'` run where it is free to drift.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import torch
+
+
+@dataclass
+class CollapseThresholds:
+    """Tolerances for the automatic collapse detector.
+
+    ratio_tolerance: absolute drift of the realized (or soft) ratio from r(t)
+        that counts as collapse. 0.05 is well outside anything topk enforcement
+        can produce (it produces exactly 0.0) and well inside the drift a
+        genuinely collapsing penalty run shows.
+    min_frequency_entropy: normalised entropy of the per-patch selection
+        frequency. 1.0 means every patch is masked equally often over the epoch,
+        which is what random masking gives. A policy that fixates on the same
+        patches every time drives this down. 0.8 leaves room for a strongly
+        preferential but still varied policy.
+    min_score_std: mean over samples of the standard deviation of scores across
+        patches. Near zero means the scorer assigns every patch the same value,
+        so the selection is decided by tie-breaking noise -- degenerate even
+        though the ratio looks perfect.
+    """
+
+    ratio_tolerance: float = 0.05
+    min_frequency_entropy: float = 0.80
+    min_score_std: float = 1e-3
+
+
+@dataclass
+class MaskDiagnostics:
+    """Accumulates mask statistics over one epoch.
+
+    Every accumulator is a tensor on the training device so `update` adds no
+    host synchronisation to the training step; the reduction to Python floats
+    happens once per epoch in `summary`.
+    """
+
+    num_patches: int
+    device: torch.device
+    thresholds: CollapseThresholds = field(default_factory=CollapseThresholds)
+
+    def __post_init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        z = lambda: torch.zeros((), device=self.device, dtype=torch.float64)
+        self._patch_counts = torch.zeros(self.num_patches, device=self.device,
+                                         dtype=torch.float64)
+        self._samples = z()
+        self._steps = z()
+        self._ratio_sum = z()
+        self._soft_ratio_sum = z()
+        self._target_sum = z()
+        self._score_std_sum = z()
+
+    @torch.no_grad()
+    def update(self, mask_out) -> None:
+        is_masked = mask_out.is_masked.double()
+        batch = is_masked.shape[0]
+        self._patch_counts += is_masked.sum(dim=0)
+        self._samples += batch
+        self._steps += 1
+        self._ratio_sum += is_masked.mean()
+        self._soft_ratio_sum += mask_out.mask_value.detach().double().mean()
+        self._target_sum += float(mask_out.ratio_target)
+        if mask_out.scores is not None:
+            self._score_std_sum += mask_out.scores.double().std(dim=-1).mean()
+
+    @torch.no_grad()
+    def all_reduce(self) -> None:
+        """Sum every accumulator across ranks, so the epoch summary describes the
+        whole run rather than rank 0's slice of it."""
+        import torch.distributed as dist
+        if not (dist.is_available() and dist.is_initialized()):
+            return
+        for tensor in (self._patch_counts, self._samples, self._steps,
+                       self._ratio_sum, self._soft_ratio_sum,
+                       self._target_sum, self._score_std_sum):
+            dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
+
+    @torch.no_grad()
+    def summary(self) -> dict:
+        steps = self._steps.clamp_min(1)
+        frequency = (self._patch_counts / self._samples.clamp_min(1))    # (N,)
+
+        # Normalised entropy of the per-patch selection frequency, treating the
+        # frequency map as a distribution over patches. 1.0 = every patch chosen
+        # equally often (random masking); lower = the policy fixates.
+        probs = frequency / frequency.sum().clamp_min(1e-12)
+        entropy = -(probs * probs.clamp_min(1e-12).log()).sum()
+        normalized_entropy = entropy / torch.log(
+            torch.tensor(float(self.num_patches), device=self.device, dtype=torch.float64)
+        )
+
+        return {
+            "mask/realized_ratio": float(self._ratio_sum / steps),
+            "mask/soft_ratio": float(self._soft_ratio_sum / steps),
+            "mask/ratio_target": float(self._target_sum / steps),
+            "mask/ratio_error": float((self._ratio_sum - self._target_sum) / steps),
+            "mask/frequency_entropy": float(normalized_entropy),
+            "mask/frequency_std": float(frequency.std()),
+            "mask/frequency_max": float(frequency.max()),
+            "mask/frequency_min": float(frequency.min()),
+            "mask/score_spatial_std": float(self._score_std_sum / steps),
+            "_frequency_map": frequency.float().cpu(),
+        }
+
+    def check_collapse(self, summary: dict) -> list[str]:
+        """Return a list of human-readable collapse warnings. Empty is healthy.
+
+        Both the hard and the soft ratio are checked. Under mask_mode='soft' the
+        hard ratio can sit exactly on target while mean(m) drifts toward zero --
+        that is the partial-leak collapse, where every patch is nominally masked
+        but only faintly, and it is invisible to a hard-ratio check alone.
+        """
+        warnings: list[str] = []
+        target = summary["mask/ratio_target"]
+        tol = self.thresholds.ratio_tolerance
+
+        for key, label in (("mask/realized_ratio", "realized ratio"),
+                           ("mask/soft_ratio", "soft ratio mean(m)")):
+            drift = summary[key] - target
+            if abs(drift) > tol:
+                direction = "BELOW" if drift < 0 else "above"
+                warnings.append(
+                    f"{label} {summary[key]:.4f} is {abs(drift):.4f} {direction} "
+                    f"r(t)={target:.4f} (tolerance {tol})"
+                    + (" -- the mask is vanishing" if drift < -tol else "")
+                )
+
+        if summary["mask/frequency_entropy"] < self.thresholds.min_frequency_entropy:
+            warnings.append(
+                f"per-patch frequency entropy {summary['mask/frequency_entropy']:.4f} "
+                f"< {self.thresholds.min_frequency_entropy}: the policy is masking "
+                f"nearly the same patches every step"
+            )
+        if 0.0 < summary["mask/score_spatial_std"] < self.thresholds.min_score_std:
+            warnings.append(
+                f"score spatial std {summary['mask/score_spatial_std']:.2e} "
+                f"< {self.thresholds.min_score_std}: scores are near-identical "
+                f"across patches, so selection is decided by tie-breaking noise"
+            )
+        return warnings
+
+
+class MaskStability:
+    """Mask overlap between consecutive epochs on a FIXED probe batch.
+
+    Is the policy converging or thrashing? Measured on the same images every
+    epoch, with the generator in eval mode, so the only thing that can move the
+    mask is the policy itself -- not augmentation, not the data order.
+
+    Reported as IoU: 1.0 means the policy is unchanged since last epoch, and a
+    value near r(t) means the two masks agree no more than two independent
+    random masks of that ratio would.
+    """
+
+    def __init__(self) -> None:
+        self._previous: torch.Tensor | None = None
+
+    @torch.no_grad()
+    def update(self, is_masked: torch.Tensor) -> dict:
+        current = is_masked.detach().bool().cpu()
+        if self._previous is None or self._previous.shape != current.shape:
+            self._previous = current
+            return {}
+        intersection = (current & self._previous).sum(dim=-1).float()
+        union = (current | self._previous).sum(dim=-1).float().clamp_min(1.0)
+        iou = (intersection / union).mean()
+        self._previous = current
+        return {"mask/epoch_overlap_iou": float(iou)}

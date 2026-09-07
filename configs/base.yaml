@@ -1,0 +1,118 @@
+# Base configuration. Every experiment inherits this via `_base_` and overrides
+# only what it changes -- so a diff between two experiment configs is exactly the
+# set of variables that differ between the runs.
+
+experiment: default
+seed: 0
+output_root: runs
+deterministic: false          # see engine/utils.set_seed for why this is off
+
+model:
+  name: vit_base_patch16_224
+  img_size: 224
+  patch_size: 16
+  # Random init, not ImageNet-pretrained. Pretrained weights already encode
+  # what is salient, which is most of what a mask policy is meant to discover;
+  # starting from them would hand every learned arm the answer.
+  pretrained: false
+  decoder_dim: 512
+  decoder_depth: 4            # MAE uses 8; halved to buy back seed replication
+  decoder_heads: 16
+
+data:
+  name: imagenet100
+  batch_size: 64
+  num_workers: 8
+  subset: null                # fraction (<=1) or image count, for smoke tests
+  root: null                  # null -> DATA_ROOT / <name>
+
+mask:
+  source: random              # any name from `python main.py --list-sources`
+  lr_scale: 1.0               # learning-rate multiplier for f_theta only
+  mask_token_per_position: false
+  kwargs:
+    # topk: exactly k = r(t)*N masked, by construction, every step. This is the
+    # anti-collapse mechanism -- collapse is structurally impossible, not merely
+    # discouraged. `penalty` is the ablation that shows what happens without it.
+    enforcement: topk
+    # hard: binary forward pass with a straight-through gradient. Closes the
+    # partial-leak path -- with a soft m=0.9, ten percent of the original token
+    # survives into z_tilde and the model can lower the loss by shrinking m
+    # uniformly instead of choosing better patches.
+    mask_mode: hard
+    gumbel: true
+    tau: 1.0
+    ste: threshold            # 'sigmoid' reproduces the predecessor's estimator
+    penalty_weight: 1.0
+
+  # r(t): the mask ratio. SHARED BY EVERY MASK SOURCE, from this one place.
+  # The default is constant at MAE's 0.75. The brief's literal 1.0 -> 0.5 ramp
+  # is expressible (start: 1.0, final: 0.5, warmup_epochs: 25) but degenerate as
+  # a MASK-ratio schedule: at r = 1.0 every patch is masked, the encoder sees no
+  # visible tokens, and top-k with k = N selects everything regardless of score,
+  # so f_theta receives no gradient that distinguishes patches for the whole
+  # hold period. The curriculum that the predecessor work actually ran is
+  # learned_fraction_schedule below.
+  ratio_schedule:
+    start: 0.75
+    final: 0.75
+    warmup_epochs: 0
+
+  # rho(t): the fraction of the k-patch budget chosen by the learned scorer
+  # rather than at random. Ignored by non-learned sources. Because it
+  # redistributes a budget r(t) has already fixed, it cannot change the realized
+  # ratio -- so turning the curriculum on never breaks the ratio match.
+  # The predecessor's curriculum was start: 0.0, final: 0.5, warmup_epochs: 25.
+  learned_fraction_schedule:
+    start: 1.0
+    final: 1.0
+    warmup_epochs: 0
+
+train:
+  epochs: 200
+  base_lr: 1.5e-4             # scaled by total_batch / 256, as in MAE
+  min_lr: 0.0
+  weight_decay: 0.05
+  beta2: 0.95
+  warmup_epochs: 10
+  accum_steps: 1
+  grad_clip: 3.0
+  amp: bf16
+  loss_type: l1               # the project's formulation; 'l2' available
+  norm_pix_loss: true
+  log_every: 50
+  checkpoint_every: 50
+  resume: null
+
+diagnostics:
+  visualize_every: 10
+  thresholds:
+    ratio_tolerance: 0.05
+    min_frequency_entropy: 0.80
+    min_score_std: 1.0e-3
+
+logging:
+  wandb: true
+  wandb_mode: offline         # compute nodes may have no outbound network
+  project: unimodal-learned-masking
+
+eval:
+  tasks:
+    - {task: linear_probe, name: cifar10,    img_size: 224, batch_size: 256, probe_epochs: 100, knn_k: 20}
+    - {task: linear_probe, name: cifar100,   img_size: 224, batch_size: 256, probe_epochs: 100, knn_k: 20}
+    - {task: linear_probe, name: flowers102, img_size: 224, batch_size: 256, probe_epochs: 100, knn_k: 20}
+    # iNaturalist is gated behind UNIMASK_ALLOW_INAT=1; uncomment once staged.
+    # - {task: linear_probe, name: inaturalist, img_size: 224, batch_size: 256}
+    # Pascal VOC segmentation: registered, raises NotImplementedError. The hook
+    # is here so enabling it later is one file, not a refactor.
+    # - {task: segmentation, name: voc, img_size: 224}
+  reconstruction:
+    name: stl10
+    batch_size: 64
+    max_batches: 32
+    epoch: 0
+
+finetune:
+  datasets:
+    - {name: cifar10,  img_size: 224, epochs: 50, batch_size: 128, lr: 1.0e-4}
+    - {name: cifar100, img_size: 224, epochs: 50, batch_size: 128, lr: 1.0e-4}

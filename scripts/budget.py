@@ -59,22 +59,32 @@ def gpu_hours(dataset: str, epochs: int, img_per_sec: float) -> float:
     return DATASET_SIZE[dataset] * epochs / img_per_sec / 3600.0
 
 
-def report(plan, epochs: int, gpu: str, gpus_per_run: int) -> float:
+def report(plan, epochs: int, gpu: str, gpus_per_run: int,
+           concurrent: int = 4) -> float:
     rate = THROUGHPUT[gpu]
     print(f"{'tier':<38} {'n':>4} {'dataset':<12} {'GPU-h/run':>10} {'GPU-h':>9} {'wall/run':>9}")
     print("-" * 88)
-    total = 0.0
+    total, runs_total = 0.0, 0
     for label, sources, dataset, seeds in plan:
         per_run = gpu_hours(dataset, epochs, rate)
         runs = len(sources) * seeds
         subtotal = per_run * runs
         total += subtotal
+        runs_total += runs
         # DDP at this scale is close to linear; treat wall time as GPU-hours
         # divided by the GPUs per run, which is optimistic by a few percent.
         print(f"{label:<38} {runs:>4} {dataset:<12} {per_run:>10.1f} {subtotal:>9.0f} "
               f"{per_run / gpus_per_run:>8.1f}h")
     print("-" * 88)
-    print(f"{'TOTAL':<38} {'':>4} {'':<12} {'':>10} {total:>9.0f}")
+    print(f"{'TOTAL':<38} {runs_total:>4} {'':<12} {'':>10} {total:>9.0f}")
+
+    # The number that actually decides when results exist. An sbatch array with
+    # --array=...%N runs N tasks at once, so wall time is total GPU-hours divided
+    # by the GPUs actually held, not by the GPUs per run.
+    held = gpus_per_run * concurrent
+    print(f"\nWall clock: {runs_total} runs, {concurrent} concurrent x "
+          f"{gpus_per_run} GPU = {held} GPUs held -> "
+          f"{total / held:.0f} h ({total / held / 24:.1f} days)")
     return total
 
 
@@ -86,12 +96,29 @@ def main() -> int:
     parser.add_argument("--gpus-per-run", type=int, default=4)
     parser.add_argument("--full", action="store_true",
                         help="price the full 11-source x 5-seed x 2-dataset matrix")
+    parser.add_argument("--sources", nargs="+", default=None,
+                        help="price exactly these mask sources")
+    parser.add_argument("--dataset", choices=sorted(DATASET_SIZE), default="imagenet100")
+    parser.add_argument("--seeds", type=int, default=5)
+    parser.add_argument("--concurrent", type=int, default=4,
+                        help="array tasks running at once (sbatch --array=...%%N)")
     args = parser.parse_args()
 
-    plan = FULL_MATRIX if args.full else DEFAULT_PLAN
+    if args.sources:
+        train = [s for s in args.sources if s not in EVAL_ONLY]
+        skipped = [s for s in args.sources if s in EVAL_ONLY]
+        if skipped:
+            print(f"\nnote: {', '.join(skipped)} are evaluation-time controls and "
+                  f"cost no pretraining -- they reuse a trained checkpoint.")
+        plan = [("custom", train, args.dataset, args.seeds)]
+    elif args.full:
+        plan = FULL_MATRIX
+    else:
+        plan = DEFAULT_PLAN
     print(f"\n{args.epochs} epochs, {args.gpu.upper()} at {THROUGHPUT[args.gpu]:.0f} img/s, "
           f"{args.gpus_per_run} GPU(s) per run\n")
-    total = report(plan, args.epochs, args.gpu, args.gpus_per_run)
+    total = report(plan, args.epochs, args.gpu, args.gpus_per_run,
+                    args.concurrent)
 
     print(f"\nEvaluation adds roughly {0.05 * total:.0f} GPU-h: linear probe and kNN run on\n"
           f"cached features and are minutes per checkpoint; full fine-tuning is the\n"

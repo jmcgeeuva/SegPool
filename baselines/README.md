@@ -15,18 +15,18 @@ The distinction matters:
 A number from column one cannot be compared with a number from column two, and
 the paper should not put them in the same table.
 
-Each subdirectory has its own README recording what the method is, what it
+`notes/` has one file per repo recording what the method is, what it
 needs, how it differs from this project, and whether it actually stands up.
 
 ## Status
 
 | repo | commit | usable? |
 |---|---|---|
-| [adios](adios/NOTES.md)     | `21c6f23` | Needs its own env (torch 1.9.1 / PL 1.4.7). Highest priority. |
-| [attmask](attmask/NOTES.md) | `9f62061` | Most tractable. DINO-based, modern torch. |
-| [hpm](hpm/NOTES.md)         | `c15ae90` | Standard MAE codebase; should run with light pinning. |
-| [semmae](semmae/NOTES.md)   | `95b39ff` | Blocked on a part-segmentation preprocessing stage. |
-| [cl-mae](cl-mae/NOTES.md)   | `2a72773` | MAE codebase; runnable. |
+| [adios](notes/adios.md)     | `21c6f23` | Needs its own env (torch 1.9.1 / PL 1.4.7). Highest priority. |
+| [attmask](notes/attmask.md) | `9f62061` | Most tractable. DINO-based, modern torch. |
+| [hpm](notes/hpm.md)         | `c15ae90` | Standard MAE codebase; should run with light pinning. |
+| [semmae](notes/semmae.md)   | `95b39ff` | Blocked on a part-segmentation preprocessing stage. |
+| [cl-mae](notes/cl-mae.md)   | `2a72773` | MAE codebase; runnable. |
 | AutoMAE                       | —         | **No official repository found.** See below. |
 
 ## AutoMAE

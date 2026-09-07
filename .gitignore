@@ -10,8 +10,9 @@ outputs/
 *.pth
 *.ckpt
 .DS_Store
-# Exclude the CONTENTS of each cloned repo, not the directory itself: git
-# does not descend into an excluded directory, so `baselines/*/` would make
-# the `!` re-include below unreachable and silently drop the notes.
-baselines/*/*
-!baselines/*/NOTES.md
+# Cloned upstream repos are working directories, never committed -- they are
+# also git repos, so adding anything inside one turns it into a submodule
+# gitlink. My comparison notes therefore live OUTSIDE the clones, in
+# baselines/notes/, which is the one subdirectory kept.
+baselines/*/
+!baselines/notes/

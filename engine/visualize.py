@@ -26,14 +26,22 @@ def denormalize(images: torch.Tensor) -> torch.Tensor:
 @torch.no_grad()
 def mask_figure(images: torch.Tensor, is_masked: torch.Tensor,
                 prediction: torch.Tensor | None, patch_size: int,
-                grid_size: tuple[int, int], target: torch.Tensor | None = None,
-                norm_pix_loss: bool = True, max_samples: int = 6, title: str = ""):
+                grid_size: tuple[int, int],
+                patch_mean: torch.Tensor | None = None,
+                patch_std: torch.Tensor | None = None,
+                max_samples: int = 6, title: str = ""):
     """Build the image / overlay / masked-input / reconstruction figure.
 
-    When `norm_pix_loss` is on, the prediction lives in per-patch standardised
-    space, so it is un-standardised with the target's own per-patch statistics
-    before display. Skipping that step renders a washed-out image that looks
-    like a broken decoder even when the model is healthy.
+    Under norm_pix_loss the prediction lives in per-patch standardised space and
+    must be returned to pixel space with the statistics of the RAW patches --
+    `patch_mean` and `patch_std` from the model's forward output.
+
+    An earlier version recomputed those statistics from the model's `target`,
+    which is itself already standardised, so the correction was the no-op
+    `pred * 1 + 0`. Standardised values were then passed to a denormaliser
+    expecting pixel-space input, and reconstructions rendered as flat blue or
+    orange casts that looked like a broken decoder while the model was training
+    perfectly well.
     """
     num = min(max_samples, images.shape[0])
     images = images[:num].float()
@@ -50,11 +58,8 @@ def mask_figure(images: torch.Tensor, is_masked: torch.Tensor,
 
     if prediction is not None:
         pred = prediction[:num].float()
-        if norm_pix_loss and target is not None:
-            tgt = target[:num].float()
-            mean = tgt.mean(dim=-1, keepdim=True)
-            std = tgt.std(dim=-1, keepdim=True, unbiased=False)
-            pred = pred * (std + 1e-6) + mean
+        if patch_mean is not None and patch_std is not None:
+            pred = pred * patch_std[:num].float() + patch_mean[:num].float()
         pred_img = denormalize(unpatchify(pred, patch_size, grid_size)).cpu()
         # Show the model's output only where it was actually asked to predict;
         # visible patches come from the original image, as at evaluation time.

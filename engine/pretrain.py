@@ -316,8 +316,8 @@ def _log_visualizations(core, probe_batch, frequency_map, mask_summary, epoch, c
     title = f"{cfg['mask']['source']} | epoch {epoch}"
     logger.log_image("masks", mask_figure(
         probe_batch, out["mask_out"].is_masked, out["pred"], core.patch_size,
-        core.grid_size, target=out["target"],
-        norm_pix_loss=core.norm_pix_loss, title=title), epoch=epoch)
+        core.grid_size, patch_mean=out["patch_mean"], patch_std=out["patch_std"],
+        title=title), epoch=epoch)
     logger.log_image("mask_frequency", frequency_figure(
         frequency_map, core.grid_size, mask_summary["mask/ratio_target"],
         title=cfg["mask"]["source"]), epoch=epoch)

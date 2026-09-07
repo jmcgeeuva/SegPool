@@ -102,13 +102,43 @@ class MaskedAutoencoder(nn.Module):
 
     # -- targets --------------------------------------------------------------
 
-    def build_target(self, images: torch.Tensor) -> torch.Tensor:
+    def build_target(self, images: torch.Tensor):
+        """Patchified target, plus the statistics needed to undo the standardisation.
+
+        Returns (target, patch_mean, patch_std). The statistics are computed from
+        the RAW patches and must be carried alongside the target, because once
+        the target is standardised they are no longer recoverable from it -- its
+        per-patch mean is 0 and its per-patch std is 1 by construction.
+
+        Failing to carry them is not a hypothetical: the visualisation and the
+        PSNR/SSIM metric both tried to invert the standardisation using
+        statistics taken from the ALREADY-standardised target, which is exactly
+        the no-op `pred * 1 + 0`. Predictions were then handed to a denormaliser
+        expecting pixel-space values, which is why reconstructions rendered as
+        flat colour casts.
+        """
         target = patchify(images, self.patch_size)
-        if self.norm_pix_loss:
-            mean = target.mean(dim=-1, keepdim=True)
-            var = target.var(dim=-1, keepdim=True, unbiased=False)
-            target = (target - mean) / torch.sqrt(var + 1e-6)
-        return target
+        if not self.norm_pix_loss:
+            return target, None, None
+        mean = target.mean(dim=-1, keepdim=True)
+        var = target.var(dim=-1, keepdim=True, unbiased=False)
+        std = torch.sqrt(var + 1e-6)
+        return (target - mean) / std, mean, std
+
+    def to_pixel_space(self, patches: torch.Tensor,
+                       patch_mean: Optional[torch.Tensor],
+                       patch_std: Optional[torch.Tensor]) -> torch.Tensor:
+        """Undo the norm_pix_loss standardisation, back to normalised-image space.
+
+        A no-op when norm_pix_loss is off. Note this hands the prediction the
+        per-patch mean and standard deviation of the TARGET -- information the
+        model never predicted. That makes any reconstruction metric computed
+        downstream optimistic, and is one more reason PSNR/SSIM are supporting
+        numbers here rather than headline ones.
+        """
+        if patch_mean is None or patch_std is None:
+            return patches
+        return patches * patch_std + patch_mean
 
     # -- forward --------------------------------------------------------------
 
@@ -130,7 +160,7 @@ class MaskedAutoencoder(nn.Module):
         encoded = self.encoder.forward_tokens(masked_tokens)
         pred = self.decoder(encoded)
 
-        target = self.build_target(images)
+        target, patch_mean, patch_std = self.build_target(images)
         loss, per_patch = self._reconstruction_loss(pred, target, mask_out.is_masked)
 
         # HPM's difficulty predictor is supervised by the error the mask it chose
@@ -150,6 +180,10 @@ class MaskedAutoencoder(nn.Module):
             "aux_loss": aux_loss.detach() if torch.is_tensor(aux_loss) else aux_loss,
             "pred": pred,
             "target": target,
+            # Carried so the standardisation can be inverted downstream; None
+            # when norm_pix_loss is off.
+            "patch_mean": patch_mean,
+            "patch_std": patch_std,
             "mask_out": mask_out,
             "recon_per_patch": per_patch,
         }

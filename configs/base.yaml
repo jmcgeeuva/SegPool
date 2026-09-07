@@ -97,7 +97,11 @@ diagnostics:
   thresholds:
     ratio_tolerance: 0.05
     min_frequency_entropy: 0.80
-    min_score_std: 1.0e-3
+    # Relative, not absolute: top-k is scale-invariant and the sources do not
+    # share a score scale (AttMask's are a softmax over patches, a learned
+    # scorer's are logits). See engine/diagnostics.CollapseThresholds.
+    min_score_spread: 0.01
+    min_policy_snr: 0.25
 
 logging:
   wandb: true

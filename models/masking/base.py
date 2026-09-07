@@ -138,7 +138,12 @@ class MaskGenerator(nn.Module, ABC):
         mask_mode        : 'hard' -> binary forward pass, straight-through gradient
                            'soft' -> continuous m in [0,1] reaches the encoder
         penalty_weight   : lambda, used only under 'penalty'
-        gumbel           : add Gumbel noise before selection during training
+        gumbel           : sample the mask via perturb-and-top-k instead of
+                           taking a deterministic top-k. OFF by default -- the
+                           noise has a fixed scale of pi/sqrt(6) while a scorer's
+                           outputs start near 0.05, so without a small tau the
+                           sampler, not the policy, decides the mask. See
+                           `_exact_topk` and MaskOutput.policy_snr.
         tau              : temperature of the relaxation / Gumbel-sigmoid
         ste              : 'threshold' -> surrogate centred on the top-k boundary
                            'sigmoid'   -> plain sigmoid(scores), the predecessor's
@@ -162,7 +167,7 @@ class MaskGenerator(nn.Module, ABC):
         enforcement: str = "topk",
         mask_mode: str = "hard",
         penalty_weight: float = 1.0,
-        gumbel: bool = True,
+        gumbel: bool = False,
         tau: float = 1.0,
         ste: str = "threshold",
         **_unused,
@@ -269,7 +274,10 @@ class MaskGenerator(nn.Module, ABC):
         normal. Infinite (returned as -1, "not applicable") when Gumbel sampling
         is off and the selection is a deterministic top-k.
         """
-        if not (self.gumbel and self.training):
+        # Only meaningful for a source that HAS a policy. For `random` and the
+        # heuristics the scores are noise by construction, so a low ratio of
+        # score spread to Gumbel spread is the intended behaviour, not a fault.
+        if not (self.is_learned and self.gumbel and self.training):
             return -1.0
         with torch.no_grad():
             spread = float(scores.float().std(dim=-1).mean()) / max(self.tau, 1e-6)

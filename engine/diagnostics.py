@@ -31,10 +31,18 @@ class CollapseThresholds:
         which is what random masking gives. A policy that fixates on the same
         patches every time drives this down. 0.8 leaves room for a strongly
         preferential but still varied policy.
-    min_score_std: mean over samples of the standard deviation of scores across
-        patches. Near zero means the scorer assigns every patch the same value,
-        so the selection is decided by tie-breaking noise -- degenerate even
-        though the ratio looks perfect.
+    min_score_spread: std(scores) / mean(|scores|), averaged over samples. Near
+        zero means the scorer assigns every patch essentially the same value, so
+        the selection is decided by tie-breaking noise -- degenerate even though
+        the ratio looks perfect.
+
+        RELATIVE, not absolute, because top-k is scale-invariant and the sources
+        do not share a scale. AttMask's scores are a softmax over 196 patches, so
+        they sit around 5e-3 with a standard deviation of 3e-3; a learned
+        scorer's logits sit around 4e-2 with a standard deviation of 5e-2. An
+        absolute threshold that admits the second flags the first as collapsed
+        while it is working perfectly well. On the relative measure those are
+        0.59 and 1.26, against 3e-7 for a genuinely degenerate scorer.
     min_policy_snr: std(scores/tau) / GUMBEL_STD under Gumbel sampling. Below
         this, the Gumbel noise rather than the policy is deciding which patches
         get masked, and a learned arm is silently behaving like `random` while
@@ -44,7 +52,7 @@ class CollapseThresholds:
 
     ratio_tolerance: float = 0.05
     min_frequency_entropy: float = 0.80
-    min_score_std: float = 1e-3
+    min_score_spread: float = 0.01
     min_policy_snr: float = 0.25
 
 
@@ -74,6 +82,7 @@ class MaskDiagnostics:
         self._soft_ratio_sum = z()
         self._target_sum = z()
         self._score_std_sum = z()
+        self._score_spread_sum = z()
         self._snr_sum = z()
         self._snr_steps = z()
 
@@ -88,7 +97,10 @@ class MaskDiagnostics:
         self._soft_ratio_sum += mask_out.mask_value.detach().double().mean()
         self._target_sum += float(mask_out.ratio_target)
         if mask_out.scores is not None:
-            self._score_std_sum += mask_out.scores.double().std(dim=-1).mean()
+            scores = mask_out.scores.double()
+            self._score_std_sum += scores.std(dim=-1).mean()
+            self._score_spread_sum += (scores.std(dim=-1)
+                                       / scores.abs().mean(dim=-1).clamp_min(1e-12)).mean()
         if getattr(mask_out, 'policy_snr', -1.0) >= 0.0:
             self._snr_sum += float(mask_out.policy_snr)
             self._snr_steps += 1
@@ -103,7 +115,7 @@ class MaskDiagnostics:
         for tensor in (self._patch_counts, self._samples, self._steps,
                        self._ratio_sum, self._soft_ratio_sum,
                        self._target_sum, self._score_std_sum,
-                       self._snr_sum, self._snr_steps):
+                       self._score_spread_sum, self._snr_sum, self._snr_steps):
             dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
 
     @torch.no_grad()
@@ -130,6 +142,7 @@ class MaskDiagnostics:
             "mask/frequency_max": float(frequency.max()),
             "mask/frequency_min": float(frequency.min()),
             "mask/score_spatial_std": float(self._score_std_sum / steps),
+            "mask/score_spread": float(self._score_spread_sum / steps),
             # -1 = deterministic top-k, no sampling noise to compete with.
             "mask/policy_snr": (float(self._snr_sum / self._snr_steps)
                                 if float(self._snr_steps) > 0 else -1.0),
@@ -173,10 +186,11 @@ class MaskDiagnostics:
                 f"are masked -- this arm is behaving like `random` regardless of "
                 f"what it learned. Lower mask.kwargs.tau or set gumbel: false"
             )
-        if 0.0 < summary["mask/score_spatial_std"] < self.thresholds.min_score_std:
+        spread = summary.get("mask/score_spread", 0.0)
+        if 0.0 < spread < self.thresholds.min_score_spread:
             warnings.append(
-                f"score spatial std {summary['mask/score_spatial_std']:.2e} "
-                f"< {self.thresholds.min_score_std}: scores are near-identical "
+                f"relative score spread {spread:.2e} < "
+                f"{self.thresholds.min_score_spread}: scores are near-identical "
                 f"across patches, so selection is decided by tie-breaking noise"
             )
         return warnings

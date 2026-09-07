@@ -69,7 +69,7 @@ def linear_probe(train_features: torch.Tensor, train_labels: torch.Tensor,
                  val_features: torch.Tensor, val_labels: torch.Tensor,
                  n_classes: int, epochs: int = 100, lr: float = 1e-3,
                  weight_decay: float = 0.0, batch_size: int = 1024,
-                 device: torch.device | None = None) -> dict:
+                 device: torch.device | None = None, probe_seed: int = 0) -> dict:
     """Linear classifier on frozen, pre-extracted features.
 
     Features are standardised with the TRAINING split's statistics only. Using
@@ -77,8 +77,18 @@ def linear_probe(train_features: torch.Tensor, train_labels: torch.Tensor,
     normalisation, which inflates probe accuracy by a small but very
     reproducible amount -- exactly the size of the effect this project is trying
     to measure.
+
+    `probe_seed` reseeds immediately before the classifier is built, so the
+    probe's initialisation and batch order do not depend on how much RNG the
+    model construction happened to consume first. Without it, evaluating the SAME
+    checkpoint under two mask sources gave 0.3751 and 0.3759 -- the generators
+    differ in parameter count, so they leave the global RNG in different states.
+    That is noise of the same order as the effect being measured, injected by the
+    measuring instrument.
     """
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    torch.manual_seed(probe_seed)
+    torch.cuda.manual_seed_all(probe_seed)
     mean, std = train_features.mean(0, keepdim=True), train_features.std(0, keepdim=True)
     std = std.clamp_min(1e-6)
     train_x = ((train_features - mean) / std).to(device)
@@ -241,7 +251,8 @@ def _task_linear_probe(encoder, cfg: dict, device: torch.device, **kwargs) -> di
                                                 pool=cfg.get("pool", "cls"))
     result = linear_probe(train_features, train_labels, val_features, val_labels,
                           n_classes=num_classes(dataset_name),
-                          epochs=int(cfg.get("probe_epochs", 100)), device=device)
+                          epochs=int(cfg.get("probe_epochs", 100)), device=device,
+                          probe_seed=int(cfg.get("probe_seed", 0)))
     result.update(knn_classify(train_features, train_labels, val_features, val_labels,
                                n_classes=num_classes(dataset_name),
                                k=int(cfg.get("knn_k", 20)), device=device))

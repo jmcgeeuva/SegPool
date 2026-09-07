@@ -149,19 +149,95 @@ def cmd_pretrain(config: dict, args) -> int:
     return 0
 
 
-def _load_encoder(config: dict, checkpoint: str, device: torch.device):
-    from engine.pretrain import build_model, build_schedules
-    from engine.utils import load_checkpoint
+def _load_encoder(config: dict, checkpoint: str, device: torch.device,
+                  source_overridden: bool = False):
+    """Rebuild a pretrained model and load its weights.
 
-    ratio, learned_fraction = build_schedules(config)
-    model = build_model(config, ratio, learned_fraction)
-    if checkpoint:
-        load_checkpoint(checkpoint, model, map_location="cpu", strict=False)
-    else:
+    The mask configuration comes from the CHECKPOINT, not from the evaluation
+    config, unless the caller explicitly asked for a different source. An
+    evaluation config inherits `mask.source` from base.yaml, which is `random`;
+    building from that silently produced a model with no learned generator, so
+    the checkpoint's generator weights landed in `unexpected` and every
+    reconstruction metric was measured under a RANDOM mask. Linear probe and kNN
+    never touch the mask and were unaffected, which is exactly what made it easy
+    to miss.
+
+    When the caller DOES override the source -- the `permuted` and `inverted`
+    controls wrap a trained policy -- the checkpoint's `mask_generator.*` weights
+    belong under `mask_generator.inner.*`, and the prefix is rewritten here.
+    """
+    from engine.pretrain import build_model, build_schedules
+    from engine.utils import atomic_save  # noqa: F401  (kept for symmetry)
+    from models.masking.controls import _WrappedControl
+
+    if not checkpoint:
         print("[eval] WARNING: no --checkpoint given; evaluating a randomly "
               "initialised encoder. This is only meaningful as a floor.",
               file=sys.stderr)
+        ratio, learned_fraction = build_schedules(config)
+        model = build_model(config, ratio, learned_fraction)
+        return model.to(device).eval(), model
+
+    payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    trained_cfg = payload.get("config", {})
+    trained_mask = trained_cfg.get("mask", {})
+    trained_source = trained_mask.get("source")
+
+    if trained_source and not source_overridden:
+        if config["mask"].get("source") != trained_source:
+            print(f"[eval] mask source {config['mask'].get('source')!r} in the config "
+                  f"does not match the checkpoint's {trained_source!r}; using the "
+                  f"checkpoint's. Pass --set mask.source=... to override deliberately.")
+        config["mask"] = copy.deepcopy(trained_mask)
+    # Schedules are defined over the TRAINING run's epoch count, so r(t) at a
+    # given epoch means what it meant during pretraining.
+    if "train" in trained_cfg:
+        config.setdefault("train", {})["epochs"] = trained_cfg["train"].get(
+            "epochs", config["train"]["epochs"])
+
+    ratio, learned_fraction = build_schedules(config)
+    model = build_model(config, ratio, learned_fraction)
+
+    state = payload["model"]
+    if isinstance(model.mask_generator, _WrappedControl):
+        prefix = "mask_generator."
+        inner = {f"{prefix}inner.{k[len(prefix):]}": v
+                 for k, v in state.items() if k.startswith(prefix)}
+        if not inner:
+            raise KeyError(
+                f"{config['mask']['source']!r} wraps a trained policy but the "
+                f"checkpoint has no {prefix}* weights to wrap."
+            )
+        state = {k: v for k, v in state.items() if not k.startswith(prefix)}
+        state.update(inner)
+        print(f"[eval] remapped {len(inner)} generator tensors into "
+              f"mask_generator.inner.* for the {config['mask']['source']!r} control")
+
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    # The encoder and decoder must load completely -- they ARE the thing being
+    # evaluated. Generator mismatches are tolerated only when the source was
+    # deliberately changed.
+    core_missing = [k for k in missing if k.startswith(("encoder.", "decoder.", "mask_token"))]
+    core_unexpected = [k for k in unexpected if k.startswith(("encoder.", "decoder.", "mask_token"))]
+    if core_missing or core_unexpected:
+        raise RuntimeError(
+            f"checkpoint does not match the model being evaluated.\n"
+            f"  missing:    {sorted(core_missing)[:6]}\n"
+            f"  unexpected: {sorted(core_unexpected)[:6]}"
+        )
+    if missing or unexpected:
+        print(f"[eval] generator keys missing={len(missing)} unexpected={len(unexpected)} "
+              f"(expected when the mask source was deliberately changed)")
     return model.to(device).eval(), model
+
+
+def _source_overridden(args) -> bool:
+    """Did the caller explicitly ask for a mask source on the command line?
+
+    Distinguishes "the config just inherited base.yaml's default" from "I want
+    the `inverted` control", which need opposite handling when loading weights.
+    """
+    return any(a.split("=", 1)[0].strip() == "mask.source" for a in (args.set or []))
 
 
 def cmd_eval(config: dict, args) -> int:
@@ -173,7 +249,8 @@ def cmd_eval(config: dict, args) -> int:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     set_seed(int(config["seed"]))
-    model, full = _load_encoder(config, args.checkpoint, device)
+    model, full = _load_encoder(config, args.checkpoint, device,
+                                source_overridden=_source_overridden(args))
 
     out_dir = resolve_run_dir(config, args)
     logger = RunLogger(out_dir, config=config, use_wandb=False)
@@ -206,7 +283,8 @@ def cmd_finetune(config: dict, args) -> int:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     set_seed(int(config["seed"]))
-    model, _ = _load_encoder(config, args.checkpoint, device)
+    model, _ = _load_encoder(config, args.checkpoint, device,
+                             source_overridden=_source_overridden(args))
     out_dir = resolve_run_dir(config, args)
     logger = RunLogger(out_dir, config=config, use_wandb=False)
 

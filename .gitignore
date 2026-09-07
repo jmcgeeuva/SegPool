@@ -11,4 +11,4 @@ outputs/
 *.ckpt
 .DS_Store
 baselines/*/
-!baselines/*/README.md
+!baselines/*/NOTES.md

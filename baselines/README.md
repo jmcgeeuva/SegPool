@@ -22,11 +22,11 @@ needs, how it differs from this project, and whether it actually stands up.
 
 | repo | commit | usable? |
 |---|---|---|
-| [adios](adios/README.md)     | `21c6f23` | Needs its own env (torch 1.9.1 / PL 1.4.7). Highest priority. |
-| [attmask](attmask/README.md) | `9f62061` | Most tractable. DINO-based, modern torch. |
-| [hpm](hpm/README.md)         | `c15ae90` | Standard MAE codebase; should run with light pinning. |
-| [semmae](semmae/README.md)   | `95b39ff` | Blocked on a part-segmentation preprocessing stage. |
-| [cl-mae](cl-mae/README.md)   | `2a72773` | MAE codebase; runnable. |
+| [adios](adios/NOTES.md)     | `21c6f23` | Needs its own env (torch 1.9.1 / PL 1.4.7). Highest priority. |
+| [attmask](attmask/NOTES.md) | `9f62061` | Most tractable. DINO-based, modern torch. |
+| [hpm](hpm/NOTES.md)         | `c15ae90` | Standard MAE codebase; should run with light pinning. |
+| [semmae](semmae/NOTES.md)   | `95b39ff` | Blocked on a part-segmentation preprocessing stage. |
+| [cl-mae](cl-mae/NOTES.md)   | `2a72773` | MAE codebase; runnable. |
 | AutoMAE                       | —         | **No official repository found.** See below. |
 
 ## AutoMAE

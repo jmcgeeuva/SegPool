@@ -83,8 +83,53 @@ class MaskDiagnostics:
         self._target_sum = z()
         self._score_std_sum = z()
         self._score_spread_sum = z()
+        self._content_rho_sum = z()
+        self._content_steps = z()
+        self._var_masked_sum = z()
+        self._var_visible_sum = z()
         self._snr_sum = z()
         self._snr_steps = z()
+
+    @staticmethod
+    def _spearman(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        """Mean per-sample Spearman rank correlation between two (B, N) tensors."""
+        ra = a.argsort(-1).argsort(-1).double()
+        rb = b.argsort(-1).argsort(-1).double()
+        ra = ra - ra.mean(-1, keepdim=True)
+        rb = rb - rb.mean(-1, keepdim=True)
+        return ((ra * rb).sum(-1) /
+                (ra.norm(dim=-1) * rb.norm(dim=-1)).clamp_min(1e-9)).mean()
+
+    @torch.no_grad()
+    def update_content(self, mask_out, patch_variance: torch.Tensor) -> None:
+        """Correlate the mask with how much detail each patch carries.
+
+        THE question a reviewer asks about a learned mask is what stops it
+        reaching a trivial solution. The ratio constraint blocks "mask nothing",
+        but it does not block "mask whatever is cheapest to reconstruct" -- and a
+        policy trained to MINIMISE reconstruction loss has exactly that
+        incentive, because masking a low-information patch costs the loss less
+        than masking a detailed one.
+
+        `mask/content_rho` is the rank correlation between the mask score and
+        per-patch pixel variance:
+
+            ~0   the mask is content-agnostic (random, grid, block)
+            < 0  the mask prefers FLAT patches -- it is taking the easy way out
+            > 0  the mask prefers DETAILED patches -- hard-patch-mining behaviour
+
+        `mask/variance_ratio` is the same story in raw units: mean patch variance
+        of masked patches over that of visible ones. 1.0 is content-agnostic.
+        """
+        scores = mask_out.scores
+        if scores is None:
+            return
+        self._content_rho_sum += self._spearman(scores.double(), patch_variance.double())
+        is_masked = mask_out.is_masked.bool()
+        if is_masked.any() and (~is_masked).any():
+            self._var_masked_sum += patch_variance[is_masked].double().mean()
+            self._var_visible_sum += patch_variance[~is_masked].double().mean()
+        self._content_steps += 1
 
     @torch.no_grad()
     def update(self, mask_out) -> None:
@@ -115,7 +160,9 @@ class MaskDiagnostics:
         for tensor in (self._patch_counts, self._samples, self._steps,
                        self._ratio_sum, self._soft_ratio_sum,
                        self._target_sum, self._score_std_sum,
-                       self._score_spread_sum, self._snr_sum, self._snr_steps):
+                       self._score_spread_sum, self._snr_sum, self._snr_steps,
+                       self._content_rho_sum, self._content_steps,
+                       self._var_masked_sum, self._var_visible_sum):
             dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
 
     @torch.no_grad()
@@ -146,6 +193,11 @@ class MaskDiagnostics:
             # -1 = deterministic top-k, no sampling noise to compete with.
             "mask/policy_snr": (float(self._snr_sum / self._snr_steps)
                                 if float(self._snr_steps) > 0 else -1.0),
+            "mask/content_rho": (float(self._content_rho_sum / self._content_steps)
+                                 if float(self._content_steps) > 0 else 0.0),
+            "mask/variance_ratio": (float(self._var_masked_sum
+                                          / self._var_visible_sum.clamp_min(1e-12))
+                                    if float(self._var_visible_sum) > 0 else 1.0),
             "_frequency_map": frequency.float().cpu(),
         }
 

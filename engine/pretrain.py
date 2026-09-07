@@ -28,6 +28,7 @@ from engine.utils import (
 from engine.visualize import frequency_figure, mask_figure
 from models.mae import MaskedAutoencoder
 from models.masking.schedule import LearnedFraction, Schedule
+from models.patchify import patchify
 
 
 def build_schedules(cfg: dict) -> tuple[Schedule, LearnedFraction]:
@@ -262,6 +263,10 @@ def _train_one_epoch(model, core, loader, optimizer, scheduler, scaler, amp_dtyp
             optimizer.zero_grad(set_to_none=True)
 
         diagnostics.update(out["mask_out"])
+        # Per-patch pixel variance as a cheap proxy for how much detail a patch
+        # carries; one variance over the patchified batch, negligible next to the
+        # forward pass. Answers "what is the policy actually selecting".
+        diagnostics.update_content(out["mask_out"], patchify(images, core.patch_size).var(dim=-1))
         totals["loss"] += float(out["loss"])
         totals["recon_loss"] += float(out["recon_loss"])
         totals["aux_loss"] += float(out["aux_loss"])

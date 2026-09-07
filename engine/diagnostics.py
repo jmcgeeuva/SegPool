@@ -35,11 +35,17 @@ class CollapseThresholds:
         patches. Near zero means the scorer assigns every patch the same value,
         so the selection is decided by tie-breaking noise -- degenerate even
         though the ratio looks perfect.
+    min_policy_snr: std(scores/tau) / GUMBEL_STD under Gumbel sampling. Below
+        this, the Gumbel noise rather than the policy is deciding which patches
+        get masked, and a learned arm is silently behaving like `random` while
+        the loss, the ratio and the entropy all look normal. 0.25 is where the
+        policy still moves a meaningful fraction of the selection.
     """
 
     ratio_tolerance: float = 0.05
     min_frequency_entropy: float = 0.80
     min_score_std: float = 1e-3
+    min_policy_snr: float = 0.25
 
 
 @dataclass
@@ -68,6 +74,8 @@ class MaskDiagnostics:
         self._soft_ratio_sum = z()
         self._target_sum = z()
         self._score_std_sum = z()
+        self._snr_sum = z()
+        self._snr_steps = z()
 
     @torch.no_grad()
     def update(self, mask_out) -> None:
@@ -81,6 +89,9 @@ class MaskDiagnostics:
         self._target_sum += float(mask_out.ratio_target)
         if mask_out.scores is not None:
             self._score_std_sum += mask_out.scores.double().std(dim=-1).mean()
+        if getattr(mask_out, 'policy_snr', -1.0) >= 0.0:
+            self._snr_sum += float(mask_out.policy_snr)
+            self._snr_steps += 1
 
     @torch.no_grad()
     def all_reduce(self) -> None:
@@ -91,7 +102,8 @@ class MaskDiagnostics:
             return
         for tensor in (self._patch_counts, self._samples, self._steps,
                        self._ratio_sum, self._soft_ratio_sum,
-                       self._target_sum, self._score_std_sum):
+                       self._target_sum, self._score_std_sum,
+                       self._snr_sum, self._snr_steps):
             dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
 
     @torch.no_grad()
@@ -118,6 +130,9 @@ class MaskDiagnostics:
             "mask/frequency_max": float(frequency.max()),
             "mask/frequency_min": float(frequency.min()),
             "mask/score_spatial_std": float(self._score_std_sum / steps),
+            # -1 = deterministic top-k, no sampling noise to compete with.
+            "mask/policy_snr": (float(self._snr_sum / self._snr_steps)
+                                if float(self._snr_steps) > 0 else -1.0),
             "_frequency_map": frequency.float().cpu(),
         }
 
@@ -149,6 +164,14 @@ class MaskDiagnostics:
                 f"per-patch frequency entropy {summary['mask/frequency_entropy']:.4f} "
                 f"< {self.thresholds.min_frequency_entropy}: the policy is masking "
                 f"nearly the same patches every step"
+            )
+        snr = summary.get("mask/policy_snr", -1.0)
+        if 0.0 <= snr < self.thresholds.min_policy_snr:
+            warnings.append(
+                f"policy signal-to-noise {snr:.4f} < {self.thresholds.min_policy_snr}: "
+                f"the Gumbel perturbation, not f_theta, is deciding which patches "
+                f"are masked -- this arm is behaving like `random` regardless of "
+                f"what it learned. Lower mask.kwargs.tau or set gumbel: false"
             )
         if 0.0 < summary["mask/score_spatial_std"] < self.thresholds.min_score_std:
             warnings.append(

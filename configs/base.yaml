@@ -40,7 +40,15 @@ mask:
     # survives into z_tilde and the model can lower the loss by shrinking m
     # uniformly instead of choosing better patches.
     mask_mode: hard
-    gumbel: true
+    # Deterministic top-k. Perturb-and-top-k samples the mask from
+    # softmax(scores/tau), and the Gumbel noise it adds has a fixed scale of
+    # pi/sqrt(6) ~ 1.28 while a scorer's outputs start around 0.05 -- so with
+    # gumbel on and tau at 1.0 the selection is ~96% noise and every learned arm
+    # silently behaves like `random` while the loss, the ratio and the mask
+    # entropy all look healthy. Turn it on only with a tau small enough to keep
+    # mask/policy_snr above the threshold in diagnostics; the collapse detector
+    # warns when it is not.
+    gumbel: false
     tau: 1.0
     ste: threshold            # 'sigmoid' reproduces the predecessor's estimator
     penalty_weight: 1.0

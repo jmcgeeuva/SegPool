@@ -14,8 +14,25 @@ CONDA_ENV="${CONDA_ENV:-bound}"
 # `set -u` is deliberately NOT enabled across this block: the system /etc/bashrc
 # reads PS1 unconditionally, which aborts a non-interactive shell under -u, and
 # conda's own activation scripts are not -u clean either.
-source ~/.bashrc
-conda activate "${CONDA_ENV}"
+#
+# `conda activate` does not work in a batch shell without the shell hook -- conda
+# is a binary on PATH, not a shell function, and activating gives
+# "Run 'conda init' before 'conda activate'". Install the hook explicitly rather
+# than relying on an interactive rc file having done it.
+if command -v conda >/dev/null 2>&1; then
+  eval "$(conda shell.bash hook)" 2>/dev/null || true
+fi
+if ! conda activate "${CONDA_ENV}" 2>/dev/null; then
+  # Fall back to the env's bin directory. Enough for a self-contained pytorch
+  # env and independent of conda's shell integration entirely.
+  CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX:-${HOME}/.conda/envs/${CONDA_ENV}}"
+  if [[ ! -x "${CONDA_ENV_PREFIX}/bin/python" ]]; then
+    echo "cannot find conda env '${CONDA_ENV}' (tried activate and ${CONDA_ENV_PREFIX})" >&2
+    exit 1
+  fi
+  export PATH="${CONDA_ENV_PREFIX}/bin:${PATH}"
+  echo "conda activate failed; using ${CONDA_ENV_PREFIX}/bin directly"
+fi
 set -u
 
 export PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}"
@@ -31,7 +48,7 @@ cd "${REPO_ROOT}"
 
 echo "host        $(hostname)"
 echo "job         ${SLURM_JOB_ID:-none} ${SLURM_ARRAY_TASK_ID:+(task ${SLURM_ARRAY_TASK_ID})}"
-echo "gpus        ${SLURM_GPUS_ON_NODE:-?}  $(nvidia-smi --query-gpu=name --format=csv,noheader | tr '\n' ' ')"
+echo "gpus        ${SLURM_GPUS_ON_NODE:-?}  $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | tr '\n' ' ' || echo none)"
 echo "env         ${CONDA_ENV}  python $(python -V 2>&1)"
 echo "data root   ${UNIMASK_DATA_ROOT}"
 

@@ -111,7 +111,8 @@ class AttMaskHint(_AttMaskBase):
         num_hints = int(fraction * k)
         pool_size = max(num_hints, int(self.show_max * self.num_patches))
         if num_hints == 0 or pool_size == 0:
-            return _exact_topk(scores, k, gumbel=self.gumbel and self.training)
+            return _exact_topk(scores, k, gumbel=self.gumbel and self.training,
+                               tau=self.tau)
 
         scores_f32 = scores.float()
         pool_idx = torch.topk(scores_f32, min(pool_size, self.num_patches),

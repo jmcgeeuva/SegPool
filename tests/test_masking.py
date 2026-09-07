@@ -199,3 +199,46 @@ class TestControls(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGumbelTemperature(unittest.TestCase):
+    """The Gumbel perturbation's scale is fixed; the scores' is not.
+
+    Perturb-and-top-k adds noise with std pi/sqrt(6) ~ 1.28. A freshly
+    initialised scorer produces scores with std around 0.05, so without a
+    temperature the selection is almost entirely noise and a learned arm behaves
+    like `random` while the loss, the ratio and the mask entropy all look
+    healthy. These tests exist because that failure is invisible to every other
+    diagnostic in the project.
+    """
+
+    def _snr(self, tau: float) -> float:
+        torch.manual_seed(0)
+        gen = generator("unet", gumbel=True, tau=tau)
+        gen.train()
+        return gen(torch.randn(8, NUM_PATCHES, EMBED_DIM), 0, {}).policy_snr
+
+    def test_lowering_tau_raises_the_policy_signal_to_noise(self):
+        self.assertGreater(self._snr(0.05), 5 * self._snr(1.0))
+
+    def test_default_tau_with_an_untrained_scorer_is_noise_dominated(self):
+        self.assertLess(self._snr(1.0), 0.25)
+
+    def test_snr_is_not_applicable_without_gumbel(self):
+        gen = generator("unet", gumbel=False)
+        gen.train()
+        self.assertEqual(gen(torch.randn(4, NUM_PATCHES, EMBED_DIM), 0, {}).policy_snr, -1.0)
+
+    def test_deterministic_topk_follows_the_scorer_exactly(self):
+        """With gumbel off, the mask is exactly the top-k of the scores -- which
+        is the property that makes the policy, rather than the sampler, the thing
+        being measured."""
+        torch.manual_seed(0)
+        gen = generator("unet", gumbel=False)
+        gen.eval()
+        tokens = torch.randn(4, NUM_PATCHES, EMBED_DIM)
+        out = gen(tokens, 0, {})
+        k = int(out.is_masked.sum(-1)[0])
+        expected = torch.zeros_like(out.is_masked)
+        expected.scatter_(1, out.scores.topk(k, dim=-1).indices, 1.0)
+        self.assertTrue(torch.equal(out.is_masked, expected))

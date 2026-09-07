@@ -27,6 +27,7 @@ Variables are named `mask_value` / `is_masked` / `mask_prob` rather than a bare
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Callable, Dict, Optional, Type
@@ -89,6 +90,8 @@ class MaskOutput:
     scores: Optional[torch.Tensor]
     aux_loss: torch.Tensor
     ratio_target: float
+    #: std(scores/tau) / GUMBEL_STD under Gumbel sampling; -1.0 when not sampling.
+    policy_snr: float = -1.0
 
     @property
     def realized_ratio(self) -> torch.Tensor:
@@ -212,7 +215,8 @@ class MaskGenerator(nn.Module, ABC):
         than a ranking. Whatever the override does, it must return exactly k
         ones per row -- `_check_budget` asserts it.
         """
-        return _exact_topk(scores, k, gumbel=self.gumbel and self.training)
+        return _exact_topk(scores, k, gumbel=self.gumbel and self.training,
+                           tau=self.tau)
 
     # -- shared machinery -----------------------------------------------------
 
@@ -253,7 +257,23 @@ class MaskGenerator(nn.Module, ABC):
             scores=scores.detach(),
             aux_loss=aux_loss,
             ratio_target=ratio_target,
+            policy_snr=self._policy_snr(scores),
         )
+
+    def _policy_snr(self, scores: torch.Tensor) -> float:
+        """How much of the selection the POLICY decides, versus the Gumbel noise.
+
+        Reported as std(scores / tau) / GUMBEL_STD. Near zero means the sampler
+        is choosing patches essentially at random no matter what f_theta learned
+        -- a failure that leaves the loss, the ratio and the entropy all looking
+        normal. Infinite (returned as -1, "not applicable") when Gumbel sampling
+        is off and the selection is a deterministic top-k.
+        """
+        if not (self.gumbel and self.training):
+            return -1.0
+        with torch.no_grad():
+            spread = float(scores.float().std(dim=-1).mean()) / max(self.tau, 1e-6)
+        return spread / GUMBEL_STD
 
     def _enforce_topk(self, scores: torch.Tensor, epoch: int, ctx: dict):
         """Exactly k = round(r(t) * N) patches masked, always."""
@@ -336,7 +356,13 @@ class MaskGenerator(nn.Module, ABC):
 # Selection primitives
 # --------------------------------------------------------------------------- #
 
-def _exact_topk(scores: torch.Tensor, k: int, gumbel: bool = False) -> torch.Tensor:
+#: Standard deviation of the standard Gumbel distribution, pi / sqrt(6).
+#: The scale the scores have to compete with under perturb-and-top-k.
+GUMBEL_STD = math.pi / math.sqrt(6.0)
+
+
+def _exact_topk(scores: torch.Tensor, k: int, gumbel: bool = False,
+                tau: float = 1.0) -> torch.Tensor:
     """Hard (B, N) mask with exactly k ones per row.
 
     Scatter on the top-k indices rather than thresholding with `>=`: a threshold
@@ -345,11 +371,18 @@ def _exact_topk(scores: torch.Tensor, k: int, gumbel: bool = False) -> torch.Ten
 
     The top-k runs in float32. Under autocast the scores arrive as fp16, where
     the Gumbel perturbation's tail can round to +/-inf and produce NaN.
+
+    THE TEMPERATURE IS LOAD-BEARING when `gumbel` is set. Perturb-and-top-k
+    samples k patches without replacement from softmax(scores / tau), so the
+    noise it adds has a fixed scale of pi/sqrt(6) ~ 1.28 while a freshly
+    initialised scorer produces scores with a standard deviation around 0.05.
+    Adding the noise to unscaled scores therefore makes the selection ~96%
+    noise, which silently turns every learned arm into `random` while every
+    other diagnostic still looks healthy. Dividing by tau first is what makes
+    tau an actual exploration control rather than a dead argument.
     """
-    scores_f32 = scores.float()
+    scores_f32 = scores.float() / max(tau, 1e-6)
     if gumbel:
-        # Perturb-and-top-k: adding Gumbel noise before an exact top-k samples k
-        # patches without replacement from softmax(scores).
         noise = torch.rand_like(scores_f32).clamp_(1e-6, 1.0 - 1e-6)
         scores_f32 = scores_f32 - torch.log(-torch.log(noise))
     idx = torch.topk(scores_f32, k, dim=-1).indices

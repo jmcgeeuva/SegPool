@@ -1,0 +1,200 @@
+"""The pretraining model: encoder + mask generator + decoder.
+
+    z         = patch_embed(image)                     (B, N, D)
+    m         = f_theta(z)                             (B, N)     -- the policy
+    z_tilde   = z - m * (z - z_MASK)                              -- substitution
+    pred      = decoder(encoder(z_tilde))              (B, N, C*P*P)
+    L         = (1 / Omega) * || target - pred ||_1  over masked patches only
+
+The only thing that differs between experiments is where `m` comes from.
+Everything else in this file is shared by every arm.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+import torch
+import torch.nn as nn
+
+from .backbone import ViTEncoder
+from .decoder import MAEDecoder
+from .masking import MaskOutput, apply_mask, build_mask_generator
+from .masking.schedule import LearnedFraction, Schedule
+from .patchify import patchify
+
+
+class MaskedAutoencoder(nn.Module):
+    """Args:
+        mask_source     : registry name, e.g. 'unet', 'random', 'hpm'
+        mask_kwargs     : per-source options (arch, hint_ratio, grad_path, ...)
+        ratio_schedule  : r(t). One object, shared with every source.
+        learned_fraction: rho(t). Ignored by non-learned sources.
+        loss_type       : 'l1' (default, matching the project's formulation) or 'l2'
+        norm_pix_loss   : normalise each patch target by its own mean/std before
+                          the loss, as in MAE. Improves representation quality and
+                          makes the loss scale-free, at the cost of making the
+                          raw pixel PSNR harder to interpret -- which is one more
+                          reason PSNR is not the headline metric here.
+        mask_token_per_position : z_MASK_i varies with i rather than being one
+                          shared token. Off by default; the formulation permits
+                          either and one shared token is the standard choice.
+    """
+
+    def __init__(
+        self,
+        *,
+        mask_source: str,
+        ratio_schedule: Schedule,
+        learned_fraction: Optional[LearnedFraction] = None,
+        mask_kwargs: Optional[dict] = None,
+        model_name: str = "vit_base_patch16_224",
+        img_size: int = 224,
+        patch_size: int = 16,
+        pretrained: bool = False,
+        in_channels: int = 3,
+        decoder_dim: int = 512,
+        decoder_depth: int = 4,
+        decoder_heads: int = 16,
+        loss_type: str = "l1",
+        norm_pix_loss: bool = True,
+        mask_token_per_position: bool = False,
+    ):
+        super().__init__()
+        if loss_type not in ("l1", "l2"):
+            raise ValueError(f"loss_type must be 'l1' or 'l2', got {loss_type!r}")
+
+        self.encoder = ViTEncoder(
+            model_name=model_name, img_size=img_size,
+            patch_size=patch_size, pretrained=pretrained,
+        )
+        self.patch_size = patch_size
+        self.in_channels = in_channels
+        self.grid_size = self.encoder.grid_size
+        self.num_patches = self.encoder.num_patches
+        self.loss_type = loss_type
+        self.norm_pix_loss = norm_pix_loss
+
+        self.mask_generator = build_mask_generator(
+            mask_source,
+            num_patches=self.num_patches,
+            embed_dim=self.encoder.embed_dim,
+            grid_size=self.grid_size,
+            ratio_schedule=ratio_schedule,
+            learned_fraction=learned_fraction,
+            **(mask_kwargs or {}),
+        )
+        self.mask_source = mask_source
+
+        num_tokens = self.num_patches if mask_token_per_position else 1
+        self.mask_token = nn.Parameter(torch.zeros(1, num_tokens, self.encoder.embed_dim))
+        nn.init.normal_(self.mask_token, std=0.02)
+
+        self.decoder = MAEDecoder(
+            embed_dim=self.encoder.embed_dim,
+            patch_dim=in_channels * patch_size * patch_size,
+            num_patches=self.num_patches,
+            decoder_dim=decoder_dim,
+            depth=decoder_depth,
+            num_heads=decoder_heads,
+            num_prefix_tokens=self.encoder.num_prefix_tokens,
+        )
+
+    # -- targets --------------------------------------------------------------
+
+    def build_target(self, images: torch.Tensor) -> torch.Tensor:
+        target = patchify(images, self.patch_size)
+        if self.norm_pix_loss:
+            mean = target.mean(dim=-1, keepdim=True)
+            var = target.var(dim=-1, keepdim=True, unbiased=False)
+            target = (target - mean) / torch.sqrt(var + 1e-6)
+        return target
+
+    # -- forward --------------------------------------------------------------
+
+    def forward(self, images: torch.Tensor, epoch: int = 0) -> dict:
+        tokens = self.encoder.embed_patches(images)
+
+        ctx: dict = {}
+        if getattr(self.mask_generator, "requires_cls_attention", False):
+            # AttMask ranks patches by the encoder's own attention over the
+            # COMPLETE image, so this pass sees unmasked tokens. It runs under
+            # no_grad inside cls_attention -- the attention is a policy input,
+            # not a differentiable path, and treating it as one would let the
+            # encoder learn to make itself easy to mask.
+            ctx["cls_attention"] = self.encoder.cls_attention(tokens)
+
+        mask_out: MaskOutput = self.mask_generator(tokens, epoch, ctx)
+        masked_tokens = apply_mask(tokens, mask_out.mask_value, self.mask_token)
+
+        encoded = self.encoder.forward_tokens(masked_tokens)
+        pred = self.decoder(encoded)
+
+        target = self.build_target(images)
+        loss, per_patch = self._reconstruction_loss(pred, target, mask_out.is_masked)
+
+        # HPM's difficulty predictor is supervised by the error the mask it chose
+        # actually produced, so the hook runs after the decoder rather than
+        # inside the generator's forward.
+        ctx["recon_per_patch"] = per_patch
+        ctx["recon_per_patch_valid"] = mask_out.is_masked
+        extra_aux = self.mask_generator.post_reconstruction_loss(ctx)
+
+        aux_loss = mask_out.aux_loss
+        if extra_aux is not None:
+            aux_loss = aux_loss + extra_aux
+
+        return {
+            "loss": loss + aux_loss,
+            "recon_loss": loss.detach(),
+            "aux_loss": aux_loss.detach() if torch.is_tensor(aux_loss) else aux_loss,
+            "pred": pred,
+            "target": target,
+            "mask_out": mask_out,
+            "recon_per_patch": per_patch,
+        }
+
+    def _reconstruction_loss(self, pred: torch.Tensor, target: torch.Tensor,
+                             is_masked: torch.Tensor):
+        """L = (1 / Omega(I^M)) * || I^M - phi(I_m) ||_1, over masked patches only.
+
+        `is_masked` is detached by construction (MaskOutput guarantees it). That
+        matters: if Omega were differentiable through the mask, the model could
+        lower the loss by masking fewer patches instead of reconstructing them
+        better, which is the collapse this project exists to prevent.
+        """
+        error = (pred - target).abs() if self.loss_type == "l1" else (pred - target) ** 2
+        per_patch = error.mean(dim=-1)                                   # (B, N)
+        weight = is_masked.to(per_patch.dtype)
+        loss = (per_patch * weight).sum() / weight.sum().clamp_min(1.0)
+        return loss, per_patch.detach()
+
+    # -- parameter groups -----------------------------------------------------
+
+    def param_groups(self, weight_decay: float = 0.05,
+                     mask_generator_lr_scale: float = 1.0) -> list[dict]:
+        """Separate the mask generator so its learning rate can be scaled.
+
+        Also excludes every 1-D parameter (norms, biases, the mask token, the
+        positional embeddings) from weight decay, which is standard for ViT
+        pretraining and matters more than usual here: decaying `mask_token`
+        would shrink z_MASK toward zero and quietly change what "masked" means
+        over the course of training.
+        """
+        generator_params = set(id(p) for p in self.mask_generator.parameters())
+        groups = {
+            "decay": {"params": [], "weight_decay": weight_decay, "lr_scale": 1.0},
+            "no_decay": {"params": [], "weight_decay": 0.0, "lr_scale": 1.0},
+            "gen_decay": {"params": [], "weight_decay": weight_decay,
+                          "lr_scale": mask_generator_lr_scale},
+            "gen_no_decay": {"params": [], "weight_decay": 0.0,
+                             "lr_scale": mask_generator_lr_scale},
+        }
+        for param in self.parameters():
+            if not param.requires_grad:
+                continue
+            is_gen = id(param) in generator_params
+            decays = param.ndim > 1
+            key = ("gen_" if is_gen else "") + ("decay" if decays else "no_decay")
+            groups[key]["params"].append(param)
+        return [g for g in groups.values() if g["params"]]

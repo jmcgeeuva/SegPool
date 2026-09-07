@@ -173,17 +173,14 @@ class HardPatchMining(LearnedMaskBase):
         grid = self.body(grid)
         return grid.reshape(batch, dim, num_patches).transpose(1, 2)
 
-    def forward(self, tokens: torch.Tensor, epoch: int, ctx=None):
-        ctx = ctx if ctx is not None else {}
-        out = super().forward(tokens, epoch, ctx)
+    def post_reconstruction_loss(self, ctx: dict):
         target = ctx.get("recon_per_patch")
-        target_mask = ctx.get("recon_per_patch_valid")
-        if target is not None and self.training:
-            predicted = self.score(tokens, ctx)
-            out.aux_loss = out.aux_loss + self.aux_weight * self._ranking_loss(
-                predicted, target.detach(), target_mask
-            )
-        return out
+        predicted = ctx.get("_scores_live")
+        if target is None or predicted is None or not self.training:
+            return None
+        return self.aux_weight * self._ranking_loss(
+            predicted, target.detach(), ctx.get("recon_per_patch_valid")
+        )
 
     def _ranking_loss(self, predicted: torch.Tensor, target: torch.Tensor,
                       valid: torch.Tensor | None) -> torch.Tensor:

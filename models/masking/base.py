@@ -194,6 +194,17 @@ class MaskGenerator(nn.Module, ABC):
     def score(self, tokens: torch.Tensor, ctx: dict) -> torch.Tensor:
         """Per-patch mask scores (B, N). Higher = more likely to be masked."""
 
+    def post_reconstruction_loss(self, ctx: dict) -> Optional[torch.Tensor]:
+        """Auxiliary loss that needs this step's reconstruction error.
+
+        Called by the model AFTER the decoder has run, with the per-patch error
+        in ctx. Returns None for every source except HPM, whose difficulty
+        predictor is supervised by exactly that signal. It is a separate hook
+        rather than part of forward() because the mask has to exist before the
+        reconstruction it is scored against does.
+        """
+        return None
+
     def select(self, scores: torch.Tensor, k: int, ctx: dict) -> torch.Tensor:
         """Choose exactly k patches from `scores`. Returns a hard (B, N) mask.
 
@@ -224,6 +235,11 @@ class MaskGenerator(nn.Module, ABC):
                 f"{self.registry_name}.score returned {tuple(scores.shape)}, "
                 f"expected {(batch, num_patches)}"
             )
+
+        # Kept undetached so a source with a post-reconstruction objective (HPM)
+        # can supervise the very scores that produced this step's mask, without
+        # a second forward pass through the scorer.
+        ctx["_scores_live"] = scores
 
         if self.enforcement == "topk":
             mask_value, is_masked = self._enforce_topk(scores, epoch, ctx)

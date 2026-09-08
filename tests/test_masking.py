@@ -212,17 +212,25 @@ class TestGumbelTemperature(unittest.TestCase):
     diagnostic in the project.
     """
 
-    def _snr(self, tau: float) -> float:
+    def _snr(self, tau: float, normalize: bool = False) -> float:
         torch.manual_seed(0)
-        gen = generator("unet", gumbel=True, tau=tau)
+        gen = generator("unet", gumbel=True, tau=tau, normalize_scores=normalize)
         gen.train()
         return gen(torch.randn(8, NUM_PATCHES, EMBED_DIM), 0, {}).policy_snr
 
     def test_lowering_tau_raises_the_policy_signal_to_noise(self):
         self.assertGreater(self._snr(0.05), 5 * self._snr(1.0))
 
-    def test_default_tau_with_an_untrained_scorer_is_noise_dominated(self):
-        self.assertLess(self._snr(1.0), 0.25)
+    def test_unnormalised_scores_are_noise_dominated_at_default_tau(self):
+        """The original failure: raw scores start around 0.05 against a Gumbel
+        spread of 1.28, so the sampler decides the mask, not the policy."""
+        self.assertLess(self._snr(1.0, normalize=False), 0.25)
+
+    def test_normalisation_restores_a_usable_signal_to_noise_ratio(self):
+        """Standardised scores have unit spread, so at tau = 1 the policy and the
+        Gumbel noise are comparable -- which is what makes Gumbel sampling
+        usable again rather than something that has to be switched off."""
+        self.assertGreater(self._snr(1.0, normalize=True), 0.25)
 
     def test_snr_is_not_applicable_without_gumbel(self):
         gen = generator("unet", gumbel=False)

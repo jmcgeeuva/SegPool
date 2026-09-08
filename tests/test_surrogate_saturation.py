@@ -75,9 +75,16 @@ class TestSurrogateSurvivesScoreGrowth(unittest.TestCase):
         """`ste='sigmoid'` reproduces the predecessor's estimator and is NOT
         protected. Asserted so the difference stays visible rather than being
         quietly assumed fixed everywhere."""
-        gen = inflate(generator(ste="sigmoid"), 1e5)
+        gen = inflate(generator(ste="sigmoid", normalize_scores=False), 1e5)
         gen.train()
         self.assertLess(gen(self.tokens, 0, {}).surrogate_active, 0.05)
+
+    def test_score_normalisation_also_protects_the_legacy_estimator(self):
+        """With the scale pinned, even the raw-unit sigmoid stays in range --
+        the two fixes are independent and compose."""
+        gen = inflate(generator(ste="sigmoid", normalize_scores=True), 1e5)
+        gen.train()
+        self.assertGreater(gen(self.tokens, 0, {}).surrogate_active, 0.9)
 
     def test_selection_is_unaffected_by_the_rescaling(self):
         """The surrogate change must not alter which patches are chosen."""
@@ -96,7 +103,7 @@ class TestSaturationIsDetected(unittest.TestCase):
     def test_collapse_detector_fires_on_a_saturated_surrogate(self):
         from engine.diagnostics import MaskDiagnostics
         torch.manual_seed(0)
-        gen = inflate(generator(ste="sigmoid"), 1e5)
+        gen = inflate(generator(ste="sigmoid", normalize_scores=False), 1e5)
         gen.train()
         diagnostics = MaskDiagnostics(NUM_PATCHES, torch.device("cpu"))
         tokens = torch.randn(4, NUM_PATCHES, EMBED_DIM)

@@ -176,8 +176,28 @@ class MaskGenerator(nn.Module, ABC):
                                           estimator, kept for reproduction
         adversarial      : lambda for gradient reversal into f_theta. 0 (default)
                            minimises the reconstruction loss; > 0 maximises it.
+        normalize_scores : standardise the scores per sample before selection.
         detach_generator_input : score a detached copy of the tokens, so f_theta's
                            gradient never reaches the encoder.
+
+    ON `normalize_scores`. Top-k depends only on the RANKING, so the overall
+    scale of the scores is a free direction that no term in the loss opposes --
+    and left free it runs away. Across three 200-epoch runs the scores grew from
+    ~0.1 to ~1.4e6, with the generator's head weight norm going 22.7 -> 54.
+
+    Making the surrogate scale-invariant stopped it saturating, but not this: the
+    surrogate's gradient with respect to the raw scores carries a 1/std factor,
+    so as the scale grows the RELATIVE step on the ranking shrinks as 1/std^2 and
+    the policy freezes. All three learned runs reached epoch-overlap IoU 1.0000 --
+    a frozen ranking -- while the loss, the ratio, the entropy and the active
+    surrogate fraction all looked healthy.
+
+    Standardising pins the scale by construction. It is applied BEFORE the
+    gradient is taken, not detached, so the component of the gradient that would
+    merely rescale every score maps to no change in the output and receives no
+    gradient: the runaway direction is removed rather than fought. Being affine
+    and monotonic, it leaves the ranking -- and therefore every mask and every
+    realized ratio -- untouched.
 
     ON `detach_generator_input`. The tokens feed BOTH the substitution and
     f_theta, so without detaching, f_theta's gradient path runs back into the
@@ -231,6 +251,7 @@ class MaskGenerator(nn.Module, ABC):
         tau: float = 1.0,
         ste: str = "threshold",
         adversarial: float = 0.0,
+        normalize_scores: bool = True,
         detach_generator_input: bool = True,
         **_unused,
     ) -> None:
@@ -258,6 +279,7 @@ class MaskGenerator(nn.Module, ABC):
         self.tau = tau
         self.ste = ste
         self.adversarial = float(adversarial)
+        self.normalize_scores = bool(normalize_scores)
         self.detach_generator_input = bool(detach_generator_input)
 
     # -- subclass hooks -------------------------------------------------------
@@ -303,6 +325,9 @@ class MaskGenerator(nn.Module, ABC):
 
         ratio_target = self.ratio_schedule.at(epoch)
         scores = self.score(tokens.detach() if self.detach_generator_input else tokens, ctx)
+        if self.normalize_scores:
+            centred = scores - scores.mean(dim=-1, keepdim=True)
+            scores = centred / centred.std(dim=-1, keepdim=True).clamp_min(1e-6)
         if scores.shape != (batch, num_patches):
             raise ValueError(
                 f"{self.registry_name}.score returned {tuple(scores.shape)}, "
@@ -447,6 +472,7 @@ class MaskGenerator(nn.Module, ABC):
         objective = ("adversarial(%g)" % self.adversarial
                      if self.adversarial > 0 else "minimising")
         objective += "" if self.detach_generator_input else "+joint"
+        objective += "" if self.normalize_scores else "+unnormalised"
         return (f"source={self.registry_name}, enforcement={self.enforcement}, "
                 f"mask_mode={self.mask_mode}, ste={self.ste}, tau={self.tau}, "
                 f"objective={objective}, {self.ratio_schedule.describe()}")

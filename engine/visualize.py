@@ -64,7 +64,11 @@ def mask_figure(images: torch.Tensor, is_masked: torch.Tensor,
         # Show the model's output only where it was actually asked to predict;
         # visible patches come from the original image, as at evaluation time.
         composite = rgb * (1 - pixel_mask) + pred_img * pixel_mask
-        columns.append(("reconstruction", composite))
+        # Named for what it actually is. Under norm_pix_loss the prediction
+        # is un-standardised with the TARGET's per-patch mean and std, so a
+        # recognisable image appears here even from a random prediction.
+        label = "recon (+target patch stats)" if patch_mean is not None else "reconstruction"
+        columns.append((label, composite))
 
     fig, axes = plt.subplots(num, len(columns),
                              figsize=(2.1 * len(columns), 2.1 * num), squeeze=False)

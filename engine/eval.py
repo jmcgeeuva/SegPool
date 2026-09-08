@@ -210,6 +210,7 @@ def reconstruction_metrics(model, loader: DataLoader, device: torch.device,
     std = torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1)
 
     total_psnr = total_ssim = total_mse = 0.0
+    total_floor = 0.0
     count = 0
     for index, batch in enumerate(loader):
         if max_batches and index >= max_batches:
@@ -236,11 +237,31 @@ def reconstruction_metrics(model, loader: DataLoader, device: torch.device,
         total_mse += float(per_image_mse.sum())
         total_psnr += float((10.0 * torch.log10(1.0 / per_image_mse.clamp_min(1e-10))).sum())
         total_ssim += float(ssim(pred_image, target_image).sum())
+
+        # NOISE FLOOR. Under norm_pix_loss the un-standardisation hands the
+        # prediction the TARGET's own per-patch mean and standard deviation, so
+        # every patch gets the right average colour and contrast whatever the
+        # decoder produced. That alone renders a recognisable 14x14 thumbnail of
+        # the image and scores ~16 dB. Substituting pure noise for the prediction
+        # measures exactly that leak, so `psnr_gain` is the part the model earned.
+        noise = torch.randn_like(out["pred"])
+        floor_patches = core.to_pixel_space(noise, out["patch_mean"], out["patch_std"])
+        floor_image = (unpatchify(floor_patches, core.patch_size, core.grid_size)
+                       * std + mean).clamp(0, 1)
+        floor_se = ((floor_image - target_image) ** 2 * pixel_mask).sum(dim=(1, 2, 3))
+        floor_mse = floor_se / counted
+        total_floor += float((10.0 * torch.log10(1.0 / floor_mse.clamp_min(1e-10))).sum())
         count += images.shape[0]
 
     count = max(count, 1)
+    psnr = total_psnr / count
+    floor = total_floor / count
     return {
-        "recon/psnr_masked": total_psnr / count,
+        "recon/psnr_masked": psnr,
+        # What the decoder actually contributes, above the target-statistics leak.
+        # Report THIS, not psnr_masked, whenever norm_pix_loss is on.
+        "recon/psnr_noise_floor": floor,
+        "recon/psnr_gain": psnr - floor,
         "recon/ssim": total_ssim / count,
         "recon/mse_masked": total_mse / count,
     }

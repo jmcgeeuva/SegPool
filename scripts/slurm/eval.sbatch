@@ -2,6 +2,11 @@
 #SBATCH --job-name=unimask-eval
 #SBATCH --account=eng_viva
 #SBATCH --partition=gpu
+# Pin to architectures this torch build has kernels for. torch 2.5.1+cu124
+# has no SASS for Blackwell (b200 sm_100, rtx_pro_6000 sm_120) and dies with
+# "no kernel image is available for execution on the device" -- after the job
+# has already been scheduled and the data loaded.
+#SBATCH --constraint=a100|a6000|a40|v100
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=10
 #SBATCH --mem=96G

@@ -142,7 +142,10 @@ class MaskedAutoencoder(nn.Module):
 
     # -- forward --------------------------------------------------------------
 
-    def forward(self, images: torch.Tensor, epoch: int = 0) -> dict:
+    def forward(self, images: torch.Tensor, epoch: int = 0,
+                seg_labels: Optional[torch.Tensor] = None) -> dict:
+        """seg_labels: (B, H, W) region ids of THIS view, from a precomputed cache
+        (data/segcache.py). When given, segpool uses them instead of segmenting."""
         tokens = self.encoder.embed_patches(images)
 
         ctx: dict = {}
@@ -153,6 +156,16 @@ class MaskedAutoencoder(nn.Module):
             # not a differentiable path, and treating it as one would let the
             # encoder learn to make itself easy to mask.
             ctx["cls_attention"] = self.encoder.cls_attention(tokens)
+
+        if (getattr(self.mask_generator, "requires_segmentation", False)
+                and self.mask_generator.training):
+            # segpool builds its target by merging the reconstruction loss with a
+            # segmentation of THIS view -- the augmented crop, not the source
+            # image -- or the regions would not line up with the patches. Only
+            # while training: the target feeds a training loss and nothing else,
+            # and the segmenter is not free.
+            ctx["seg_labels"] = (seg_labels if seg_labels is not None
+                                 else self.mask_generator.segment_batch(images))
 
         mask_out: MaskOutput = self.mask_generator(tokens, epoch, ctx)
         masked_tokens = apply_mask(tokens, mask_out.mask_value, self.mask_token)
@@ -186,6 +199,15 @@ class MaskedAutoencoder(nn.Module):
             "patch_std": patch_std,
             "mask_out": mask_out,
             "recon_per_patch": per_patch,
+            # Scalars a mask source reports about its own supervision, e.g.
+            # segpool's agreement with its target; averaged into the epoch log.
+            "mask_metrics": {key[len("metric/"):]: value for key, value in ctx.items()
+                             if key.startswith("metric/")},
+            # segpool's regions and the target G it just trained against, for the
+            # end-of-epoch figure. None for every other source, and in eval.
+            "seg_labels": ctx.get("seg_labels"),
+            "segpool_target": ctx.get("segpool_target"),
+            "segpool_target_valid": ctx.get("segpool_target_valid"),
         }
 
     def _reconstruction_loss(self, pred: torch.Tensor, target: torch.Tensor,

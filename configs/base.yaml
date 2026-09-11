@@ -33,6 +33,11 @@ data:
   num_workers: 8
   subset: null                # fraction (<=1) or image count, for smoke tests
   root: null                  # null -> DATA_ROOT / <name>
+  # Precomputed segmentation label maps, cropped and flipped with each image
+  # (data/segcache.py). 'auto' finds <segcache>/<name>/pretrain_sam2_*; or a
+  # path. Required by segpool with a learned segmenter; only images already
+  # segmented are used.
+  segmentation_cache: null
 
 mask:
   source: random              # any name from `python main.py --list-sources`

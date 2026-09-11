@@ -25,7 +25,7 @@ from engine.utils import (
     CosineWithWarmup, all_reduce_mean, configure_dataloader_sharing, is_main_process,
     load_checkpoint, save_checkpoint,
 )
-from engine.visualize import frequency_figure, mask_figure
+from engine.visualize import frequency_figure, mask_figure, segpool_figure
 from models.mae import MaskedAutoencoder
 from models.masking.schedule import LearnedFraction, Schedule
 from models.patchify import patchify
@@ -78,11 +78,24 @@ def build_model(cfg: dict, ratio: Schedule, learned_fraction: LearnedFraction) -
 
 def build_loader(cfg: dict, rank: int, world: int) -> tuple[DataLoader, torch.utils.data.Dataset]:
     data_cfg = cfg["data"]
-    dataset = build_dataset(
-        data_cfg["name"], split="pretrain",
-        img_size=int(cfg["model"].get("img_size", 224)),
-        root=data_cfg.get("root"),
-    )
+    img_size = int(cfg["model"].get("img_size", 224))
+    cache_setting = data_cfg.get("segmentation_cache")
+    if cache_setting:
+        # Precomputed label maps (segpool). The crop and flip are drawn once and
+        # applied to image AND label map, so the regions line up with the patches
+        # the model sees -- see data/segcache.py. Only already-segmented images.
+        from data.segcache import (CachedSegmentationDataset, SegmentationCache, identity,
+                                   resolve_cache)
+        base = build_dataset(data_cfg["name"], split="pretrain", img_size=img_size,
+                             root=data_cfg.get("root"), transform=identity)
+        cache = SegmentationCache(resolve_cache(data_cfg["name"], cache_setting))
+        dataset = CachedSegmentationDataset(base, cache, img_size)
+        if is_main_process():
+            print(f"[data] segmentation cache {cache.directory}: "
+                  f"{len(dataset)} of {cache.total} images segmented")
+    else:
+        dataset = build_dataset(data_cfg["name"], split="pretrain", img_size=img_size,
+                                root=data_cfg.get("root"))
     subset = data_cfg.get("subset")
     if subset:
         # Deterministic subset for smoke tests: a fixed generator so every rank
@@ -114,6 +127,15 @@ def pretrain(cfg: dict, out_dir: Path, rank: int = 0, world: int = 1,
 
     ratio, learned_fraction = build_schedules(cfg)
     model = build_model(cfg, ratio, learned_fraction).to(device)
+    generator = model.mask_generator
+    if (getattr(generator, "requires_segmentation", False)
+            and getattr(generator, "segmenter", "slic") != "slic"
+            and not cfg["data"].get("segmentation_cache")):
+        # Without a cache the segmenter would run inside every training step --
+        # for SAM2 that is minutes per batch, a run that looks alive and is not.
+        raise ValueError(
+            f"segmenter {generator.segmenter!r} needs precomputed label maps: set "
+            f"data.segmentation_cache=auto (see scripts/precompute_segmentations.py)")
     loader, dataset = build_loader(cfg, rank, world)
 
     logger = RunLogger(
@@ -177,7 +199,7 @@ def pretrain(cfg: dict, out_dir: Path, rank: int = 0, world: int = 1,
     for epoch in range(start_epoch, epochs):
         if isinstance(getattr(loader, "sampler", None), DistributedSampler):
             loader.sampler.set_epoch(epoch)
-        metrics = _train_one_epoch(
+        metrics, last_batch = _train_one_epoch(
             model, core, loader, optimizer, scheduler, scaler, amp_dtype,
             diagnostics, epoch, iters_per_epoch, device, train_cfg, logger,
         )
@@ -202,6 +224,9 @@ def pretrain(cfg: dict, out_dir: Path, rank: int = 0, world: int = 1,
         if is_main_process() and (epoch % viz_every == 0 or epoch == epochs - 1):
             _log_visualizations(core, probe_batch, frequency_map, mask_summary,
                                 epoch, cfg, logger)
+        # Every epoch, not every viz_every: it costs no forward, only a figure.
+        if is_main_process() and last_batch is not None:
+            _log_segpool(last_batch, core, epoch, iters_per_epoch, cfg, logger)
 
         diagnostics.reset()
 
@@ -231,17 +256,27 @@ def _train_one_epoch(model, core, loader, optimizer, scheduler, scaler, amp_dtyp
     log_every = int(train_cfg.get("log_every", 50))
     totals = {"loss": 0.0, "recon_loss": 0.0, "aux_loss": 0.0}
     count = 0
+    # Mask-source metrics, each averaged over the steps that reported it.
+    metric_sums: dict[str, float] = {}
+    metric_counts: dict[str, int] = {}
+    # The last step's segpool tensors, overwritten every step, for the
+    # end-of-epoch figure. Stays None for every other mask source.
+    last_batch = None
     start = time.time()
 
     for step, batch in enumerate(loader):
         images = (batch[0] if isinstance(batch, (list, tuple)) else batch).to(
             device, non_blocking=True)
+        # A third element is the region ids of this very crop, from a
+        # segmentation cache (data/segcache.py).
+        seg_labels = (batch[2].to(device, non_blocking=True)
+                      if isinstance(batch, (list, tuple)) and len(batch) > 2 else None)
         iteration = epoch * iters_per_epoch + step
         if step % accum == 0:
             scheduler.step(iteration)
 
         with torch.autocast("cuda", dtype=amp_dtype, enabled=amp_dtype is not None):
-            out = model(images, epoch=epoch)
+            out = model(images, epoch=epoch, seg_labels=seg_labels)
             loss = out["loss"] / accum
 
         if scaler.is_enabled():
@@ -267,20 +302,38 @@ def _train_one_epoch(model, core, loader, optimizer, scheduler, scaler, amp_dtyp
         # carries; one variance over the patchified batch, negligible next to the
         # forward pass. Answers "what is the policy actually selecting".
         diagnostics.update_content(out["mask_out"], patchify(images, core.patch_size).var(dim=-1))
+        if out.get("segpool_target") is not None:
+            last_batch = {
+                "images": images.detach(), "labels": out["seg_labels"],
+                "is_masked": out["mask_out"].is_masked, "loss": out["recon_per_patch"],
+                "target": out["segpool_target"], "target_valid": out["segpool_target_valid"],
+                "recon_loss": float(out["recon_loss"]), "step": step,
+            }
         totals["loss"] += float(out["loss"])
         totals["recon_loss"] += float(out["recon_loss"])
         totals["aux_loss"] += float(out["aux_loss"])
         count += 1
+        for key, value in out.get("mask_metrics", {}).items():
+            metric_sums[key] = metric_sums.get(key, 0.0) + float(value)
+            metric_counts[key] = metric_counts.get(key, 0) + 1
 
         if is_main_process() and log_every and step % log_every == 0:
             rate = (step + 1) / max(time.time() - start, 1e-6)
+            reported = "".join(f" {k}={float(v):.3f}"
+                               for k, v in out.get("mask_metrics", {}).items())
             print(f"  e{epoch} [{step}/{iters_per_epoch}] "
                   f"loss={float(out['loss']):.4f} "
-                  f"ratio={float(out['mask_out'].realized_ratio):.3f} "
+                  f"recon={float(out['recon_loss']):.4f} aux={float(out['aux_loss']):.4f} "
+                  f"ratio={float(out['mask_out'].realized_ratio):.3f}{reported} "
                   f"lr={scheduler.last_lr:.2e} {rate:.2f} it/s", flush=True)
 
     count = max(count, 1)
-    return {f"train/{k}": all_reduce_mean(v / count, device) for k, v in totals.items()}
+    epoch_metrics = {f"train/{k}": all_reduce_mean(v / count, device) for k, v in totals.items()}
+    # Sorted, so every rank reduces the same keys in the same order.
+    for key in sorted(metric_sums):
+        epoch_metrics[f"train/{key}"] = all_reduce_mean(
+            metric_sums[key] / metric_counts[key], device)
+    return epoch_metrics, last_batch
 
 
 def _make_probe_batch(loader, device, size: int = 8) -> torch.Tensor:
@@ -326,3 +379,30 @@ def _log_visualizations(core, probe_batch, frequency_map, mask_summary, epoch, c
     logger.log_image("mask_frequency", frequency_figure(
         frequency_map, core.grid_size, mask_summary["mask/ratio_target"],
         title=cfg["mask"]["source"]), epoch=epoch)
+
+
+@torch.no_grad()
+def _log_segpool(last_batch, core, epoch, iters_per_epoch, cfg, logger):
+    """scripts/segpool_pass.py's figure, for the LAST training batch of the epoch.
+
+    Everything drawn is what that training step actually used -- its crops, their
+    regions, the mask f_theta chose, the loss, and the target G the ranking loss
+    was trained against -- so nothing is recomputed here. Only the first
+    `diagnostics.segpool_samples` images (default 8) are drawn; a 64-row figure
+    would be unreadable.
+    """
+    import matplotlib.pyplot as plt
+    generator = core.mask_generator
+    samples = int(cfg.get("diagnostics", {}).get("segpool_samples", 8))
+    figure = segpool_figure(
+        last_batch["images"], last_batch["labels"], last_batch["is_masked"],
+        last_batch["loss"], last_batch["target"], last_batch["target_valid"],
+        core.patch_size, generator.shrinkage, segmenter=generator.segmenter,
+        max_samples=samples,
+        title=f"{cfg['mask']['source']} | epoch {epoch} | last training batch "
+              f"(step {last_batch['step'] + 1}/{iters_per_epoch}) | "
+              f"L_rec {last_batch['recon_loss']:.4f}")
+    logger.log_image("segpool", figure, epoch=epoch)
+    plt.close(figure)
+    print(f"[segpool] epoch {epoch}: {logger.out_dir / 'images' / f'segpool_epoch{epoch:04d}.png'}",
+          flush=True)

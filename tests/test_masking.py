@@ -332,3 +332,65 @@ class TestAdversarialObjective(unittest.TestCase):
             apply_mask(tokens, out.mask_value, torch.zeros(1, 1, EMBED_DIM)).pow(2).mean().backward()
             grads[detach] = tokens.grad.clone()
         self.assertFalse(torch.allclose(grads[True], grads[False], atol=1e-8))
+
+
+class TestSelectionPathDetachment(unittest.TestCase):
+    """Which sources may be trained by the straight-through estimator.
+
+    `detach_scores` was declared on MaskGenerator and never read, so L_MAE
+    reached HPM's scorer through the estimator and fought its ranking loss --
+    an objective the reference implementation does not have, since its mask
+    comes from a no-grad EMA forward. These tests pin the gradient topology so
+    `hpm` vs `self_attn` compares two objectives rather than one objective
+    against two.
+
+    (It was introduced on the hypothesis that the estimator was inverting the
+    arm's ranking. It was not -- see the flag's docstring. The topology is
+    still worth pinning; the causal story was wrong.)
+
+    The rule these tests pin down:
+      mlp / self_attn / unet  -- the estimator is their only signal, so it must
+                                 reach them
+      hpm                     -- has its own supervised objective, so it must
+                                 NOT, matching the reference implementation
+                                 whose mask comes from a no-grad EMA forward
+    """
+
+    def _scorer_grad_norm(self, name: str, **extra) -> float:
+        torch.manual_seed(0)
+        gen = generator(name, **extra)
+        gen.train()
+        tokens = torch.randn(2, NUM_PATCHES, EMBED_DIM)
+        mask_token = torch.zeros(1, 1, EMBED_DIM, requires_grad=True)
+        out = gen(tokens, epoch=0)
+        # Stand-in for L_MAE: any scalar that depends on the masked tokens.
+        apply_mask(tokens, out.mask_value, mask_token).pow(2).mean().backward()
+        return sum(float(p.grad.abs().sum()) for p in gen.parameters()
+                   if p.grad is not None)
+
+    def test_learned_sources_receive_the_estimator_gradient(self):
+        for name in ("mlp", "self_attn", "unet"):
+            with self.subTest(source=name):
+                self.assertGreater(self._scorer_grad_norm(name), 0.0)
+
+    def test_hpm_scorer_is_isolated_from_the_reconstruction_loss(self):
+        self.assertEqual(self._scorer_grad_norm("hpm", arch="unet"), 0.0)
+
+    def test_hpm_still_learns_from_its_own_ranking_objective(self):
+        """Detaching the SELECTION path must not detach the SUPERVISION path."""
+        torch.manual_seed(0)
+        gen = generator("hpm", arch="unet")
+        gen.train()
+        ctx: dict = {}
+        gen(torch.randn(2, NUM_PATCHES, EMBED_DIM), epoch=0, ctx=ctx)
+        ctx["recon_per_patch"] = torch.rand(2, NUM_PATCHES)
+        ctx["recon_per_patch_valid"] = torch.ones(2, NUM_PATCHES)
+        gen.post_reconstruction_loss(ctx).backward()
+        total = sum(float(p.grad.abs().sum()) for p in gen.parameters()
+                    if p.grad is not None)
+        self.assertGreater(total, 0.0)
+
+    def test_adversarial_plus_detached_selection_is_refused(self):
+        """The combination is a silent no-op, so it raises instead."""
+        with self.assertRaises(ValueError):
+            generator("hpm", arch="unet", adversarial=1.0)

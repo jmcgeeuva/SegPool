@@ -8,6 +8,12 @@ import random
 from pathlib import Path
 from typing import Optional
 
+import json
+import socket
+import subprocess
+import sys
+from datetime import datetime
+
 import numpy as np
 import torch
 import torch.distributed as dist
@@ -154,6 +160,58 @@ class CosineWithWarmup:
 # --------------------------------------------------------------------------- #
 # Checkpoints
 # --------------------------------------------------------------------------- #
+
+def analysis_dir(slug: str, root: str | Path = "runs/analysis") -> Path:
+    """A fresh directory for one analysis run: runs/analysis/<timestamp>_<slug>/.
+
+    Analysis scripts used to write fixed filenames straight into runs/analysis/,
+    so a second run of the same script overwrote the first, and two scripts
+    sharing a default name overwrote each other across datasets. Nothing in this
+    repository deletes run outputs -- the loss was always a same-name overwrite,
+    which is invisible until someone looks for a figure and finds a different
+    one wearing its name.
+
+    UNIMASK_ANALYSIS_DIR pins the directory when set. A batch job running
+    several analyses that belong together -- the two sam_preview modes, say --
+    exports it once so they land in ONE folder instead of two timestamps a few
+    minutes apart.
+
+    The timestamp leads the name so the directory listing sorts chronologically.
+    """
+    pinned = os.environ.get("UNIMASK_ANALYSIS_DIR")
+    path = Path(pinned) if pinned else (
+        Path(root) / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{slug}")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def write_run_meta(directory: str | Path, **extra) -> Path:
+    """Record what produced this folder, so it stays self-describing.
+
+    A timestamped directory answers "which run is this" only while someone
+    remembers what they typed. The command line, the host and the commit are
+    what make a figure re-derivable a month later, and they cost one small file.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "argv": sys.argv,
+        "cwd": os.getcwd(),
+        "hostname": socket.gethostname(),
+        "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
+        **extra,
+    }
+    try:
+        meta["git_commit"] = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True,
+            text=True, timeout=5).stdout.strip() or None
+    except Exception:
+        meta["git_commit"] = None
+    path = directory / "meta.json"
+    path.write_text(json.dumps(meta, indent=2))
+    return path
+
 
 def atomic_save(payload: dict, path: str | Path) -> None:
     """Write to a temporary file and rename.

@@ -137,27 +137,58 @@ class HardPatchMining(LearnedMaskBase):
     absolute values, because the loss scale drifts over training while the
     ranking is what the masking decision actually consumes.
 
-    Two documented deviations from the paper:
+    Three deviations from the reference implementation, read out of its code
+    rather than its paper (baselines/hpm @ c15ae90):
 
-    1. The paper's predictor sits on the decoder and is supervised on every patch
-       via a full reconstruction. Here it is a `MaskGenerator` like every other
-       source, sitting on the encoder's patch embeddings, and it is supervised
-       only on the patches that were actually masked this step -- those are the
-       ones with a measured reconstruction error. This keeps HPM inside the same
-       interface as its competitors, which is the point of the port; it means the
-       predictor sees a biased sample of patches, and that bias is itself a
-       function of the policy. Stated rather than hidden.
+    1. WHERE THE SCORER SITS, AND WHAT IT SEES. The reference puts the predictor
+       on a second decoder branch and -- this is the part the paper does not
+       emphasise -- runs it on an EMA COPY OF THE MODEL FED THE FULL UNMASKED
+       IMAGE (`engine_pretrain.py:64-70`: `model_ema.ema(samples,
+       mask=visible_mask)` with `visible_mask` all zeros), then generates the
+       mask from that. The scorer is therefore momentum-smoothed and sees every
+       patch uncorrupted. Here it is a `MaskGenerator` like every other source,
+       reading the online model's patch embeddings, with no EMA and no second
+       forward. That is the substantive gap, and closing it would mean adding a
+       teacher this project does not otherwise have.
 
-    2. The paper's easy-to-hard curriculum is not reimplemented here, because
-       this project already has it: `learned_fraction` rho(t) interpolates
-       between a random mask and a fully policy-driven one, which is the same
-       mechanism. Running `hpm` with the curriculum schedule reproduces the
-       intent; running it with rho = 1 gives the ablated, always-hard version.
-       This unification is a claim the code makes, not just the write-up.
+       NOT a deviation, contrary to what this docstring used to claim: the
+       supervision scope. The reference also trains its predictor only on masked
+       patches -- `engine_pretrain.py:105` passes `loss_pred[:, -mask_num:]`
+       against the masked-patch loss matrix. Both see the same biased sample,
+       and the bias is a function of the policy in both.
+
+    2. THE CURRICULUM CAPS AT rho = 0.5. `generate_mask` sets
+       `keep_ratio = (epoch + 1) / total_epoch * 0.5`, so the fraction of the
+       budget taken from the predictor ramps linearly from ~0 to 0.5 and stops
+       there. Averaged over a 200-epoch run that is rho ~ 0.25: HPM is about
+       three-quarters random masking, and never less than half.
+
+       The equivalent schedule here is start=0.0, final=0.5, warmup_epochs=0.
+       Running `hpm` at rho = 1 is NOT HPM -- it is an always-hard ablation the
+       reference implementation never uses, and reporting it as the HPM baseline
+       would be a strawman.
+
+    3. PAIR SAMPLING. The reference forms all L x L pairs over the masked set
+       (~21.6k at 147 masked patches); `max_pairs` subsamples. A random
+       subsample of the same distribution, and cheap.
 
     The relative-ranking objective is a pairwise BCE over patches within each
     sample: sigma(pred_i - pred_j) should match 1[loss_i > loss_j].
     """
+
+    #: HPM is supervised by its own ranking loss, so the selection path is
+    #: detached and L_MAE cannot reach the scorer through the straight-through
+    #: estimator. The reference has no gradient path here at all -- its mask
+    #: comes from a no-grad EMA forward -- so this is fidelity, not a fix.
+    #:
+    #: It is NOT what makes this arm mask low-variance patches. That happens
+    #: with the flag set too, and it appears to be correct behaviour: under
+    #: norm_pix_loss each target patch is standardised by its own std, and
+    #: measured on this project's own checkpoints per-patch loss is weakly
+    #: ANTI-correlated with patch pixel variance (Spearman -0.01 to -0.13
+    #: across four checkpoints, n=64). A faithful hard-patch miner trained on
+    #: that signal should prefer flat patches. See update_content.
+    detach_scores = True
 
     def __init__(self, *, arch: str = "self_attn", aux_weight: float = 1.0,
                  max_pairs: int = 256, **kwargs):

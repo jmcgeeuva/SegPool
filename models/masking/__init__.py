@@ -16,7 +16,7 @@ from .base import (
 )
 from .schedule import LearnedFraction, Schedule
 
-from . import controls, heuristic, learned, prior  # noqa: F401  (registration)
+from . import controls, heuristic, learned, prior, segpool  # noqa: F401  (registration)
 
 __all__ = [
     "MASK_GENERATORS",

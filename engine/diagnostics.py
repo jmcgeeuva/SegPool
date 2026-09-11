@@ -125,8 +125,26 @@ class MaskDiagnostics:
         per-patch pixel variance:
 
             ~0   the mask is content-agnostic (random, grid, block)
-            < 0  the mask prefers FLAT patches -- it is taking the easy way out
-            > 0  the mask prefers DETAILED patches -- hard-patch-mining behaviour
+            < 0  the mask prefers FLAT patches
+            > 0  the mask prefers DETAILED patches
+
+        READ THE SIGN WITH CARE UNDER norm_pix_loss, which is the default. The
+        gloss this docstring used to carry -- negative means "taking the easy
+        way out" -- is the RAW-PIXEL intuition, and norm_pix_loss removes its
+        premise: each target patch is standardised by its own mean and std, so
+        a flat patch's target is its own faint texture amplified to unit
+        variance, i.e. close to unpredictable noise, while a high-contrast
+        patch keeps structure that survives standardisation and can be
+        predicted.
+
+        Measured on this project's own `random` checkpoints (n=64 images, four
+        checkpoints, one fixed mask), per-patch loss is weakly ANTI-correlated
+        with patch pixel variance: Spearman -0.085, -0.062, -0.132, -0.014 at
+        epochs 49/99/149/199. So under norm_pix_loss a correctly functioning
+        hard-patch miner is EXPECTED to show content_rho < 0, and the `hpm` arm
+        doing so is not evidence of degeneracy. Use
+        `scripts/decompose_patch_loss.py` to re-measure the sign before reading
+        anything into it for a given dataset or loss configuration.
 
         `mask/variance_ratio` is the same story in raw units: mean patch variance
         of masked patches over that of visible ones. 1.0 is content-agnostic.

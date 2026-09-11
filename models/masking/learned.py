@@ -110,6 +110,10 @@ class LearnedMaskBase(MaskGenerator):
     """
 
     is_learned = True
+    #: The straight-through estimator is the ONLY training signal these three
+    #: have. Detaching the selection path would leave the scorer at its
+    #: initialisation for the whole run.
+    detach_scores = False
 
     def __init__(self, *, hidden_dim: int = 256, num_heads: int = 8,
                  use_pos_embed: bool = False, **kwargs):

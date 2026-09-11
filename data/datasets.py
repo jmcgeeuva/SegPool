@@ -1,6 +1,6 @@
 """Datasets, reachable from main.py by config name.
 
-Pretraining     : imagenet100, stl10
+Pretraining     : imagenet100, imagenet1k, stl10
 Transfer eval   : cifar10, cifar100, flowers102, inaturalist
 Segmentation    : voc  -- registered but NOT implemented; see tasks/segmentation.py
 
@@ -28,6 +28,13 @@ from torchvision import datasets, transforms
 DATA_ROOT = Path(os.environ.get(
     "UNIMASK_DATA_ROOT", "/standard/eng_vivastorage/unimodal_masking/datasets"
 ))
+
+# The full ILSVRC-2012 set, as kagglehub lays it out. Outside DATA_ROOT because
+# it was staged separately; override with UNIMASK_IMAGENET1K_ROOT.
+IMAGENET1K_ROOT = Path(os.environ.get(
+    "UNIMASK_IMAGENET1K_ROOT",
+    "/standard/eng_vivastorage/imagenet/.kagglehub/competitions/"
+    "imagenet-object-localization-challenge/ILSVRC/Data/CLS-LOC"))
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -116,6 +123,78 @@ def build_imagenet100(split: str, transform, root: Path | None = None) -> Datase
     if not folder.is_dir():
         raise DatasetNotPrepared("imagenet100", folder)
     return datasets.ImageFolder(folder, transform=transform)
+
+
+def imagenet1k_manifest() -> Path:
+    return DATA_ROOT / "imagenet1k" / "train_manifest.tsv"
+
+
+def write_imagenet1k_manifest(root: Path | None = None) -> Path:
+    """List every ImageNet-1k training image once, in a fixed sorted order.
+
+    Two reasons this is a file rather than an ImageFolder scan:
+
+      * ORDER IS AN INTERFACE. The segmentation cache is indexed by dataset
+        position, so the precompute and the training loader must enumerate the
+        images identically. A written manifest makes that a fact rather than an
+        assumption about two directory walks agreeing.
+      * SCALE. The precompute runs as thousands of processes; each scanning
+        1.28M files on shared storage would be billions of metadata calls.
+
+    Classes are sorted by WordNet id and files by name within each class, which
+    matches torchvision's ImageFolder, so class indices follow the standard
+    convention. Run once, on the login node:
+
+        python -c "from data.datasets import write_imagenet1k_manifest as w; w()"
+    """
+    root = Path(root or IMAGENET1K_ROOT)
+    train = root / "train"
+    classes = sorted(e.name for e in os.scandir(train) if e.is_dir())
+    rows = []
+    for index, wnid in enumerate(classes):
+        names = sorted(e.name for e in os.scandir(train / wnid)
+                       if e.is_file() and e.name.lower().endswith((".jpeg", ".jpg", ".png")))
+        rows.extend(f"train/{wnid}/{name}\t{index}" for name in names)
+    out = imagenet1k_manifest()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tsv.tmp")
+    tmp.write_text("\n".join(rows) + "\n")
+    os.replace(tmp, out)
+    return out
+
+
+class ManifestImageDataset(Dataset):
+    """Images read in the order a manifest lists them -- see write_imagenet1k_manifest."""
+
+    def __init__(self, root: Path, manifest: Path, transform=None):
+        self.root = Path(root)
+        self.samples = [(path, int(label)) for path, label in
+                        (line.split("\t") for line in manifest.read_text().splitlines())]
+        self.transform = transform
+
+    def __len__(self) -> int:
+        return len(self.samples)
+
+    def __getitem__(self, index: int):
+        from PIL import Image
+        path, label = self.samples[index]
+        with open(self.root / path, "rb") as handle:
+            image = Image.open(handle).convert("RGB")
+        return (self.transform(image) if self.transform else image), label
+
+
+@register_dataset("imagenet1k", num_classes=1000, native_size=224,
+                  splits=("pretrain", "train"),
+                  notes="full ILSVRC-2012 train set, manifest-indexed. No 'val': the "
+                        "kagglehub validation folder is flat, labelled by a CSV.")
+def build_imagenet1k(split: str, transform, root: Path | None = None) -> Dataset:
+    manifest = imagenet1k_manifest()
+    if not manifest.exists():
+        raise FileNotFoundError(
+            f"ImageNet-1k manifest not found at {manifest}\n"
+            f"Build it once, on the login node:\n"
+            f'  python -c "from data.datasets import write_imagenet1k_manifest as w; w()"')
+    return ManifestImageDataset(Path(root or IMAGENET1K_ROOT), manifest, transform)
 
 
 @register_dataset("stl10", num_classes=10, native_size=96,

@@ -232,7 +232,26 @@ class MaskGenerator(nn.Module, ABC):
 
     #: set True by learned sources; gates the learned_fraction curriculum
     is_learned: bool = False
-    #: set True by sources whose score() must not receive gradient
+    #: True when the SELECTION path must not carry gradient back into score().
+    #:
+    #: Declared and never read until now. A source with its own supervised
+    #: objective otherwise receives TWO independent gradients: its own loss, and
+    #: the straight-through estimator from L_MAE, which pushes toward whatever
+    #: is cheapest to mask. The reference HPM has no such path at all -- its
+    #: mask comes from a no-grad forward of an EMA copy -- so True reproduces
+    #: the reference and keeps `hpm` vs `self_attn` an objective comparison
+    #: rather than an objective-plus-an-extra-gradient one.
+    #:
+    #: WHAT THIS DOES NOT EXPLAIN. It was introduced on the hypothesis that the
+    #: estimator was inverting the hpm arm's ranking -- score/pixel-variance
+    #: correlation running +0.24 -> -0.22 over 85 epochs. It is not: the run
+    #: with this flag set reproduces the same trace (+0.29 -> -0.29 by epoch
+    #: 97). The hypothesis was wrong and the flag is kept on fidelity grounds
+    #: alone. See `engine.diagnostics.MaskDiagnostics.update_content` for what
+    #: the sign of that correlation actually means under norm_pix_loss.
+    #:
+    #: False for mlp/self_attn/unet, whose ONLY training signal is that
+    #: estimator -- detaching them would freeze the policy at initialisation.
     detach_scores: bool = True
     registry_name: str = "<unregistered>"
 
@@ -281,6 +300,17 @@ class MaskGenerator(nn.Module, ABC):
         self.adversarial = float(adversarial)
         self.normalize_scores = bool(normalize_scores)
         self.detach_generator_input = bool(detach_generator_input)
+
+        # Gradient reversal acts on mask_value, which carries no gradient at all
+        # when the selection path is detached -- so this combination silently
+        # does nothing rather than doing the opposite of what it says.
+        if self.adversarial > 0.0 and self.detach_scores:
+            raise ValueError(
+                f"{type(self).__name__}: adversarial={self.adversarial} has no "
+                f"effect when detach_scores is True -- the reversed gradient has "
+                f"no path to the scorer. Either train this source by its own "
+                f"objective or by gradient reversal, not both."
+            )
 
     # -- subclass hooks -------------------------------------------------------
 
@@ -339,11 +369,17 @@ class MaskGenerator(nn.Module, ABC):
         # a second forward pass through the scorer.
         ctx["_scores_live"] = scores
 
+        # The SELECTION path is separate from the SUPERVISION path. A source
+        # that is trained by its own objective takes a detached copy here, so
+        # L_MAE cannot reach its scorer through the straight-through estimator
+        # and fight that objective. See `detach_scores`.
+        selection = scores.detach() if self.detach_scores else scores
+
         if self.enforcement == "topk":
-            mask_value, is_masked = self._enforce_topk(scores, epoch, ctx)
+            mask_value, is_masked = self._enforce_topk(selection, epoch, ctx)
             aux_loss = scores.new_zeros(())
         else:
-            mask_value, is_masked, aux_loss = self._enforce_penalty(scores, ratio_target)
+            mask_value, is_masked, aux_loss = self._enforce_penalty(selection, ratio_target)
 
         if self.adversarial > 0.0:
             mask_value = reverse_gradient(mask_value, self.adversarial)

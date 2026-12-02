@@ -1,0 +1,4 @@
+dataset,random pp,curriculum pp,delta,random file path,curr file path
+cifar10,39.26,38.75,-0.51,/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/in1k_random200_epoch0199/summary.json,/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/in1k_curriculum200_epoch0199/summary.json
+cifar100,15.90,15.60,-0.30,/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/in1k_random200_epoch0199/summary.json,/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/in1k_curriculum200_epoch0199/summary.json
+flowers102,18.85,31.84,+12.99,/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/in1k_random200_epoch0199/summary.json,/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/in1k_curriculum200_epoch0199/summary.json

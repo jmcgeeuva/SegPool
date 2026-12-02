@@ -89,6 +89,14 @@ mask:
     final: 1.0
     warmup_epochs: 0
 
+  # beta(t), segpool ONLY (other sources reject it, so it stays commented out
+  # here): how segment-shaped the scorer's top-k picks are. Its scores s become
+  # beta*P(s) + (1-beta)*s before selection, P the segment pooling of the target;
+  # 0 = individual patches, 1 = whole segments by mean score. Same hold-then-
+  # linear form as the schedules above. Unset = 0 throughout. With rho above it
+  # is the easy-to-hard curriculum, e.g. rho 0 -> 0.5 and then:
+  # segment_blend_schedule: {start: 0.0, final: 1.0, warmup_epochs: 100}
+
 train:
   epochs: 200
   base_lr: 1.5e-4             # scaled by total_batch / 256, as in MAE
@@ -106,7 +114,12 @@ train:
   resume: null
 
 diagnostics:
+  # Every figure (masks, mask_frequency, segpool) is written on this schedule,
+  # plus the final epoch. masks and segpool show the epoch's LAST training batch.
   visualize_every: 10
+  # Images per row-per-image figure: the first N of that last batch, the same N
+  # in masks and segpool so their rows line up.
+  visualize_samples: 8
   thresholds:
     ratio_tolerance: 0.05
     min_frequency_entropy: 0.80

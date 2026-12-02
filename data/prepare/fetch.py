@@ -93,6 +93,45 @@ def fetch_imagenet100(root: Path, source: Path | None = None) -> None:
         print(f"  {split}: linked {len(wnids)} classes -> {dst_split}")
 
 
+def fetch_aircraft(root: Path) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    for split in ("trainval", "test"):
+        datasets.FGVCAircraft(str(root), split=split, download=True)
+
+
+def fetch_pets(root: Path) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    for split in ("trainval", "test"):
+        datasets.OxfordIIITPet(str(root), split=split, download=True)
+
+
+def _fetch_hf(root: Path, repo: str, data_files: dict | None = None) -> None:
+    """Save a Hugging Face dataset's train/test splits under root/{train,test}.
+
+    torchvision has no CUB loader and its Stanford Cars download points at a
+    host that is gone, so both come from the Hub. Saved with save_to_disk, so
+    training reads them with load_from_disk and never touches the network.
+    """
+    from datasets import load_dataset
+    # A subset of data_files leaves the repo's declared splits unmatched, which
+    # load_dataset otherwise rejects (ExpectedMoreSplitsError).
+    ds = (load_dataset(repo, data_files=data_files, verification_mode="no_checks")
+          if data_files else load_dataset(repo))
+    for split in ("train", "test"):
+        ds[split].save_to_disk(str(root / split))
+        print(f"  {split}: {len(ds[split])} images")
+
+
+def fetch_cub200(root: Path) -> None:
+    _fetch_hf(root, "Donghyun99/CUB-200-2011")
+
+
+def fetch_cars(root: Path) -> None:
+    # Only the clean splits: the repo also holds ~3.7GB of corrupted variants.
+    _fetch_hf(root, "tanganke/stanford_cars", data_files={
+        "train": "data/train-*.parquet", "test": "data/test-*.parquet"})
+
+
 def fetch_inaturalist(root: Path) -> None:
     raise SystemExit(
         "iNaturalist is not fetched by this script.\n"
@@ -109,6 +148,10 @@ FETCHERS = {
     "flowers102": fetch_flowers102,
     "imagenet100": fetch_imagenet100,
     "inaturalist": fetch_inaturalist,
+    "aircraft": fetch_aircraft,
+    "pets": fetch_pets,
+    "cub200": fetch_cub200,
+    "cars": fetch_cars,
 }
 
 

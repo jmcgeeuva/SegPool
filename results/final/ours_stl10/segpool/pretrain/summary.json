@@ -1,0 +1,30 @@
+{
+  "epochs_completed": 500,
+  "final": {
+    "epoch": 499,
+    "train/loss": 0.8545078494408371,
+    "train/recon_loss": 0.45830296466506243,
+    "train/aux_loss": 0.3962048843941829,
+    "train/hardness_gain": 2.7031942856296536,
+    "train/learned_fraction": 0.5,
+    "train/segment_blend": 0.5,
+    "train/segpool_pair_agreement": 0.8541494917777985,
+    "train/segpool_target_defined": 0.9999890241213858,
+    "mask/realized_ratio": 0.7499999999999999,
+    "mask/soft_ratio": 0.7499999999999999,
+    "mask/ratio_target": 0.75,
+    "mask/ratio_error": -1.4556573331833038e-16,
+    "mask/frequency_entropy": 0.9999797852997311,
+    "mask/frequency_std": 0.011002272031466864,
+    "mask/frequency_max": 0.7791693341869398,
+    "mask/frequency_min": 0.733824823943662,
+    "mask/score_spatial_std": 1.0000999584491725,
+    "mask/score_spread": 1.158038397221847,
+    "mask/policy_snr": -1.0,
+    "mask/surrogate_active": 0.9999998978860247,
+    "mask/content_rho": 0.032392621103375506,
+    "mask/variance_ratio": 0.9782300505503809,
+    "mask/epoch_overlap_iou": 0.6706156730651855,
+    "lr": 1.5794865415585945e-16
+  }
+}

@@ -195,7 +195,8 @@ def reconstruction_metrics(model, loader: DataLoader, device: torch.device,
 
     - Un-standardising the prediction hands it the target's own per-patch mean
       and standard deviation, which the model never predicted. The numbers are
-      therefore optimistic by construction.
+      therefore optimistic by construction; `psnr_gain_over_leak` subtracts what
+      predicting all zeros scores under the same leak, and is the one to report.
     - PSNR is measured over the masked region only, so it moves with the mask
       ratio. r(t) is shared across arms at a given epoch, which keeps an
       arm-to-arm comparison valid, but an epoch-to-epoch curve mixes fidelity
@@ -238,14 +239,20 @@ def reconstruction_metrics(model, loader: DataLoader, device: torch.device,
         total_psnr += float((10.0 * torch.log10(1.0 / per_image_mse.clamp_min(1e-10))).sum())
         total_ssim += float(ssim(pred_image, target_image).sum())
 
-        # NOISE FLOOR. Under norm_pix_loss the un-standardisation hands the
+        # LEAK FLOOR. Under norm_pix_loss the un-standardisation hands the
         # prediction the TARGET's own per-patch mean and standard deviation, so
         # every patch gets the right average colour and contrast whatever the
-        # decoder produced. That alone renders a recognisable 14x14 thumbnail of
-        # the image and scores ~16 dB. Substituting pure noise for the prediction
-        # measures exactly that leak, so `psnr_gain` is the part the model earned.
-        noise = torch.randn_like(out["pred"])
-        floor_patches = core.to_pixel_space(noise, out["patch_mean"], out["patch_std"])
+        # decoder produced. The floor is what that leak scores on its own: an
+        # all-zero prediction, every masked patch drawn as its true flat mean
+        # colour. (Without norm_pix_loss zeros are the dataset-mean colour -- the
+        # same "predict nothing" baseline, with no leak in it.)
+        #
+        # This used to substitute N(0, 1) noise, which is WORSE than predicting
+        # nothing: it adds texture at the patch's own contrast on top of the
+        # leak. That floor sat ~3 dB below the zero one and inflated the gain by
+        # as much -- on STL-10, +3.3 dB reported where the model had earned +0.5.
+        zeros = torch.zeros_like(out["pred"], dtype=torch.float32)
+        floor_patches = core.to_pixel_space(zeros, out["patch_mean"], out["patch_std"])
         floor_image = (unpatchify(floor_patches, core.patch_size, core.grid_size)
                        * std + mean).clamp(0, 1)
         floor_se = ((floor_image - target_image) ** 2 * pixel_mask).sum(dim=(1, 2, 3))
@@ -259,9 +266,11 @@ def reconstruction_metrics(model, loader: DataLoader, device: torch.device,
     return {
         "recon/psnr_masked": psnr,
         # What the decoder actually contributes, above the target-statistics leak.
-        # Report THIS, not psnr_masked, whenever norm_pix_loss is on.
-        "recon/psnr_noise_floor": floor,
-        "recon/psnr_gain": psnr - floor,
+        # Report THIS, not psnr_masked, whenever norm_pix_loss is on. Renamed
+        # from psnr_noise_floor / psnr_gain when the floor changed, so numbers
+        # logged against the old (too weak) floor cannot be mixed with these.
+        "recon/psnr_leak_floor": floor,
+        "recon/psnr_gain_over_leak": psnr - floor,
         "recon/ssim": total_ssim / count,
         "recon/mse_masked": total_mse / count,
     }

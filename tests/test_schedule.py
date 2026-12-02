@@ -48,6 +48,38 @@ class TestSchedule(unittest.TestCase):
         with self.assertRaises(ValueError):
             Schedule(start=1.5, final=0.5, warmup_epochs=0, total_epochs=10)
 
+    def test_end_epoch_ramps_then_holds(self):
+        """Ramp over the first half of a run, then hold: the curriculum's alpha."""
+        schedule = Schedule(start=0.0, final=0.5, warmup_epochs=0, end_epoch=249,
+                            total_epochs=500)
+        self.assertEqual(schedule.at(0), 0.0)
+        self.assertAlmostEqual(schedule.at(124), 0.5 * 124 / 249)
+        self.assertAlmostEqual(schedule.at(249), 0.5)
+        self.assertEqual({schedule.at(e) for e in range(249, 500)}, {0.5})
+        values = [schedule.at(e) for e in range(500)]
+        self.assertEqual(values, sorted(values))
+
+    def test_hold_then_ramp_over_the_second_half(self):
+        """Unset end_epoch keeps the old behaviour: final at the last epoch."""
+        schedule = Schedule(start=0.0, final=0.5, warmup_epochs=250, total_epochs=500)
+        self.assertEqual({schedule.at(e) for e in range(251)}, {0.0})
+        self.assertAlmostEqual(schedule.at(499), 0.5)
+        self.assertGreater(schedule.at(251), 0.0)
+
+    def test_rejects_an_end_epoch_outside_the_ramp(self):
+        for end in (0, 5, 10):   # at the hold, before it, past the last epoch
+            with self.assertRaises(ValueError):
+                Schedule(start=0.0, final=0.5, warmup_epochs=5, end_epoch=end,
+                         total_epochs=10)
+
+    def test_from_config_reads_end_epoch(self):
+        schedule = Schedule.from_config(
+            {"start": 0.0, "final": 0.5, "warmup_epochs": 0, "end_epoch": 4},
+            total_epochs=10)
+        self.assertAlmostEqual(schedule.at(4), 0.5)
+        self.assertAlmostEqual(schedule.at(9), 0.5)
+        self.assertIsNone(Schedule.from_config({}, total_epochs=10).end_epoch)
+
     def test_from_config_defaults_to_a_constant_mae_ratio(self):
         schedule = Schedule.from_config({}, total_epochs=10)
         self.assertEqual(schedule.start, 0.75)

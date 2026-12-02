@@ -54,6 +54,66 @@ class TestSubstitutionConvention(unittest.TestCase):
         self.assertTrue(torch.allclose(out[~kept], torch.zeros_like(out[~kept])))
 
 
+class TestSubstitutionIsExact(unittest.TestCase):
+    """A masked token must equal z_MASK BIT FOR BIT, in the precision training uses.
+
+    `allclose` is not enough. Written as z - m * (z - z_MASK), the subtraction
+    does not cancel in bf16 (7 fraction bits): every masked position kept a
+    rounding residue of its original token -- ~1e-4 against |z| ~ 0.1, from
+    which a linear read-out recovered R^2 = 0.34 of the token. Trained under
+    bf16 autocast, the model learned to read it: an epoch-249 checkpoint
+    reconstructed at L1 0.21 with the residue and 0.93 without, worse than
+    predicting zeros. Every assertion here is exact equality for that reason.
+    """
+
+    def _tokens(self, dtype):
+        torch.manual_seed(0)
+        # Patch-embedding scale, with a spread of magnitudes so rounding bites.
+        return (torch.randn(4, NUM_PATCHES, EMBED_DIM) * 0.1).to(dtype)
+
+    def test_masked_positions_equal_the_mask_token_exactly_in_bf16(self):
+        for dtype in (torch.bfloat16, torch.float16, torch.float32):
+            with self.subTest(dtype=dtype):
+                tokens = self._tokens(dtype)
+                mask_token = torch.randn(1, 1, EMBED_DIM) * 0.02
+                is_masked = (torch.rand(4, NUM_PATCHES) > 0.25).to(dtype)
+                out = apply_mask(tokens, is_masked, mask_token)
+                masked = is_masked.bool()
+                self.assertTrue(torch.equal(out[masked],
+                                            mask_token.to(dtype).expand_as(out)[masked]))
+                self.assertTrue(torch.equal(out[~masked], tokens[~masked]))
+
+    def test_exact_under_autocast_as_in_training(self):
+        """The training path: fp32 parameters, bf16 activations from autocast."""
+        embed = torch.nn.Linear(EMBED_DIM, EMBED_DIM)
+        mask_token = torch.nn.Parameter(torch.randn(1, 1, EMBED_DIM) * 0.02)
+        x = torch.randn(4, NUM_PATCHES, EMBED_DIM)
+        is_masked = torch.rand(4, NUM_PATCHES) > 0.25
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            tokens = embed(x)
+            out = apply_mask(tokens, is_masked.float(), mask_token)
+        self.assertEqual(out.dtype, torch.bfloat16)
+        self.assertTrue(torch.equal(out[is_masked],
+                                    mask_token.to(out.dtype).expand_as(out)[is_masked]))
+
+    def test_value_and_gradient_match_the_equation_for_soft_masks(self):
+        """Same function, not just the same endpoints: (1 - m) z + m z_MASK is
+        z - m (z - z_MASK) rearranged, so a soft mask and the straight-through
+        estimator see exactly what they did before."""
+        torch.manual_seed(1)
+        tokens = torch.randn(2, NUM_PATCHES, EMBED_DIM, dtype=torch.float64, requires_grad=True)
+        mask_token = torch.randn(1, 1, EMBED_DIM, dtype=torch.float64, requires_grad=True)
+        m = torch.rand(2, NUM_PATCHES, dtype=torch.float64, requires_grad=True)
+        out = apply_mask(tokens, m, mask_token)
+        reference = tokens - m.unsqueeze(-1) * (tokens - mask_token)
+        self.assertTrue(torch.allclose(out, reference, atol=1e-12))
+        weights = torch.randn_like(out)
+        grads = torch.autograd.grad((out * weights).sum(), (tokens, mask_token, m))
+        ref_grads = torch.autograd.grad((reference * weights).sum(), (tokens, mask_token, m))
+        for got, want in zip(grads, ref_grads):
+            self.assertTrue(torch.allclose(got, want, atol=1e-12))
+
+
 class TestHardVersusSoft(unittest.TestCase):
     def test_hard_mode_is_exactly_binary(self):
         """The point of the hard path: no fraction of the original token survives.
@@ -373,24 +433,4 @@ class TestSelectionPathDetachment(unittest.TestCase):
             with self.subTest(source=name):
                 self.assertGreater(self._scorer_grad_norm(name), 0.0)
 
-    def test_hpm_scorer_is_isolated_from_the_reconstruction_loss(self):
-        self.assertEqual(self._scorer_grad_norm("hpm", arch="unet"), 0.0)
-
-    def test_hpm_still_learns_from_its_own_ranking_objective(self):
-        """Detaching the SELECTION path must not detach the SUPERVISION path."""
-        torch.manual_seed(0)
-        gen = generator("hpm", arch="unet")
-        gen.train()
-        ctx: dict = {}
-        gen(torch.randn(2, NUM_PATCHES, EMBED_DIM), epoch=0, ctx=ctx)
-        ctx["recon_per_patch"] = torch.rand(2, NUM_PATCHES)
-        ctx["recon_per_patch_valid"] = torch.ones(2, NUM_PATCHES)
-        gen.post_reconstruction_loss(ctx).backward()
-        total = sum(float(p.grad.abs().sum()) for p in gen.parameters()
-                    if p.grad is not None)
-        self.assertGreater(total, 0.0)
-
-    def test_adversarial_plus_detached_selection_is_refused(self):
-        """The combination is a silent no-op, so it raises instead."""
-        with self.assertRaises(ValueError):
-            generator("hpm", arch="unet", adversarial=1.0)
+    # The hpm tests moved with our HPM port to "workdir/Old SegPool Code" (2026-11-26).

@@ -1,0 +1,6 @@
+# Derived from config.json: adds a Flowers102 fine-tune entry (2026-10-02).
+# 2040 train images, so more epochs / smaller batch than the CIFAR recipe.
+_base_: /scratch/tkg5kq/unimask_runs/segpool_pretrain/in1k_curriculum200_imagenet1k_s0/config.json
+finetune:
+  datasets:
+    - {name: flowers102, img_size: 224, epochs: 100, batch_size: 64, lr: 1.0e-4}

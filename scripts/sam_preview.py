@@ -1185,12 +1185,13 @@ def render_pooling(images, per_image, out_path: Path, patch_size: int,
         # membership ignores them, but they do cover pixels, and pooling counts
         # them by area. Same colormap and scale as panel 1, cell for cell.
         #
-        # Computed by models.masking.segpool.pooled_loss_ground_truth -- the SAME
-        # function that builds the training target for `--set mask.source=segpool`
+        # Computed by pooled_loss_ground_truth (baselines/hpm/segpool_target.py) -- the
+        # SAME function that builds SegPool's training target in HPM's code
         # -- so this panel is the ground truth the learned mask is trained on,
         # not a picture of something like it. With shrinkage on, it is the target
         # at that shrinkage (`mask.kwargs.shrinkage`); off, the plain pooled one.
-        from models.masking.segpool import pooled_loss_ground_truth
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "baselines" / "hpm"))
+        from segpool_target import pooled_loss_ground_truth
         labels = np.full(array.shape[:2], len(segments), dtype=np.int64)  # uncovered: own id
         for i, seg in enumerate(segments):
             labels[seg["mask"]] = i

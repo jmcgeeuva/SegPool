@@ -2,6 +2,7 @@
 
 Pretraining     : imagenet100, imagenet1k, stl10
 Transfer eval   : cifar10, cifar100, flowers102, inaturalist
+Fine-grained    : cub200, cars, aircraft, pets
 Segmentation    : voc  -- registered but NOT implemented; see tasks/segmentation.py
 
 The evaluation protocol (ImageNet-100 + STL-10 pretraining, transfer to
@@ -269,6 +270,72 @@ def build_inaturalist(split: str, transform, root: Path | None = None,
         raise DatasetNotPrepared("inaturalist", root / target)
     return datasets.INaturalist(str(root), version=target, target_type="full",
                                 transform=transform, download=False)
+
+
+# --------------------------------------------------------------------------- #
+# Fine-grained transfer (frozen-feature probes; see scripts/transfer_suite.py)
+# --------------------------------------------------------------------------- #
+
+class HFDiskDataset(Dataset):
+    """A Hugging Face dataset split saved with save_to_disk, as (image, label).
+
+    Read with load_from_disk, so a job never touches the network or the HF cache;
+    data.prepare.fetch writes the split once.
+    """
+
+    def __init__(self, path: Path, transform=None):
+        from datasets import load_from_disk
+        self.data = load_from_disk(str(path))
+        self.transform = transform
+
+    def __len__(self) -> int:
+        return len(self.data)
+
+    def __getitem__(self, index: int):
+        row = self.data[index]
+        image = row["image"].convert("RGB")
+        return (self.transform(image) if self.transform else image), int(row["label"])
+
+
+def _hf_split(name: str, split: str, transform, root: Path | None) -> Dataset:
+    folder = Path(root or DATA_ROOT / name) / ("train" if split == "train" else "test")
+    if not folder.is_dir():
+        raise DatasetNotPrepared(name, folder)
+    return HFDiskDataset(folder, transform)
+
+
+@register_dataset("cub200", num_classes=200, native_size=224, splits=("train", "val"),
+                  notes="CUB-200-2011, official 5994/5794 split; 'val' is the test split")
+def build_cub200(split: str, transform, root: Path | None = None) -> Dataset:
+    return _hf_split("cub200", split, transform, root)
+
+
+@register_dataset("cars", num_classes=196, native_size=224, splits=("train", "val"),
+                  notes="Stanford Cars, official 8144/8041 split; 'val' is the test split")
+def build_cars(split: str, transform, root: Path | None = None) -> Dataset:
+    return _hf_split("cars", split, transform, root)
+
+
+@register_dataset("aircraft", num_classes=100, native_size=224, splits=("train", "val"),
+                  notes="FGVC-Aircraft variants; fit on trainval, report on test")
+def build_aircraft(split: str, transform, root: Path | None = None) -> Dataset:
+    root = Path(root or DATA_ROOT / "aircraft")
+    if not (root / "fgvc-aircraft-2013b").is_dir():
+        raise DatasetNotPrepared("aircraft", root)
+    return datasets.FGVCAircraft(str(root), split="trainval" if split == "train" else "test",
+                                 annotation_level="variant", transform=transform,
+                                 download=False)
+
+
+@register_dataset("pets", num_classes=37, native_size=224, splits=("train", "val"),
+                  notes="Oxford-IIIT Pets breeds; fit on trainval, report on test")
+def build_pets(split: str, transform, root: Path | None = None) -> Dataset:
+    root = Path(root or DATA_ROOT / "pets")
+    if not (root / "oxford-iiit-pet").is_dir():
+        raise DatasetNotPrepared("pets", root)
+    return datasets.OxfordIIITPet(str(root), split="trainval" if split == "train" else "test",
+                                  target_types="category", transform=transform,
+                                  download=False)
 
 
 @register_dataset("voc", num_classes=21, native_size=224,

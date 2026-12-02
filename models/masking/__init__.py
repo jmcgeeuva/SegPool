@@ -16,7 +16,9 @@ from .base import (
 )
 from .schedule import LearnedFraction, Schedule
 
-from . import controls, heuristic, learned, prior, segpool  # noqa: F401  (registration)
+from . import controls, heuristic, learned, prior  # noqa: F401  (registration)
+# Our own ports of HPM and SegPool were retired on 2026-11-26 to
+# "workdir/Old SegPool Code" -- use HPM's original code (baselines/hpm) instead.
 
 __all__ = [
     "MASK_GENERATORS",

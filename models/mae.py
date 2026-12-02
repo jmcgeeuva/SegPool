@@ -231,11 +231,15 @@ class MaskedAutoencoder(nn.Module):
                      mask_generator_lr_scale: float = 1.0) -> list[dict]:
         """Separate the mask generator so its learning rate can be scaled.
 
-        Also excludes every 1-D parameter (norms, biases, the mask token, the
-        positional embeddings) from weight decay, which is standard for ViT
-        pretraining and matters more than usual here: decaying `mask_token`
-        would shrink z_MASK toward zero and quietly change what "masked" means
-        over the course of training.
+        Also excludes every 1-D parameter (norms, biases) from weight decay.
+        NOTE: `mask_token`, `cls_token` and `pos_embed` are (1, *, D) tensors,
+        so `ndim > 1` puts them in the DECAY group. This matches original MAE /
+        HPM (whose add_weight_decay also only skips 1-D params), and every
+        500-epoch run used it, so do not change it mid-study: z_MASK shrinks
+        from |z|~0.26 (epoch 50) to ~0.14 (epoch 500), against |patch token|~11.
+        Consequence: replacing even 10% of patches with the mask token shifts
+        the [CLS] feature (cos 0.92 to clean) enough to break a probe trained on
+        clean features. Use token-drop occlusion for evaluation.
         """
         generator_params = set(id(p) for p in self.mask_generator.parameters())
         groups = {

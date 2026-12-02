@@ -1,0 +1,25 @@
+{
+  "epochs_completed": 200,
+  "final": {
+    "epoch": 199,
+    "train/loss": 0.4298551650889081,
+    "train/recon_loss": 0.4298551650889081,
+    "train/aux_loss": 0.0,
+    "mask/realized_ratio": 0.7499999999999999,
+    "mask/soft_ratio": 0.7499999999999999,
+    "mask/ratio_target": 0.75,
+    "mask/ratio_error": -9.0876768762283e-17,
+    "mask/frequency_entropy": 0.9999999742279806,
+    "mask/frequency_std": 0.00039219681983506565,
+    "mask/frequency_max": 0.751078043814948,
+    "mask/frequency_min": 0.7489812837230215,
+    "mask/score_spatial_std": 0.9999999998591595,
+    "mask/score_spread": 1.1585514770757448,
+    "mask/policy_snr": -1.0,
+    "mask/surrogate_active": 1.0,
+    "mask/content_rho": 4.4561065053162194e-05,
+    "mask/variance_ratio": 0.9999989769581844,
+    "mask/epoch_overlap_iou": 0.5989764928817749,
+    "lr": 4.0943914925151143e-16
+  }
+}

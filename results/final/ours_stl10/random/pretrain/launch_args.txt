@@ -1,0 +1,12 @@
+main.py
+pretrain
+--config
+configs/pretrain/stl10.yaml
+--seed
+0
+--set
+mask.source=random
+--set
+data.segmentation_cache=auto
+--set
+train.epochs=500

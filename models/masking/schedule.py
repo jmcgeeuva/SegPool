@@ -36,10 +36,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+def end_epoch_from_config(cfg: dict) -> int | None:
+    """A config's optional `end_epoch`: None (ramp to the last epoch) when absent."""
+    value = cfg.get("end_epoch")
+    return None if value is None else int(value)
+
+
 @dataclass
 class Schedule:
     """Piecewise schedule: hold at `start` for `warmup_epochs`, then linearly
-    interpolate to `final` by `total_epochs`, then hold at `final`.
+    interpolate to `final` by `end_epoch`, then hold at `final`.
+
+    `end_epoch` is the 0-indexed epoch at which `final` is reached. Unset, it is
+    the last epoch of the run, so the ramp spans everything after the hold. Set
+    it earlier to ramp and then hold, e.g. over the first half of a run:
+    Schedule(start=0.0, final=0.5, warmup_epochs=0, end_epoch=249, total_epochs=500).
 
     A constant schedule is `start == final` (the `constant` classmethod).
     """
@@ -49,6 +60,7 @@ class Schedule:
     warmup_epochs: int
     total_epochs: int
     name: str = "ratio"
+    end_epoch: int | None = None
 
     def __post_init__(self) -> None:
         for field in ("start", "final"):
@@ -65,6 +77,13 @@ class Schedule:
                 f"run of {self.total_epochs} epochs, so the decay from {self.start} "
                 f"to {self.final} would never happen. Either shorten the warmup or "
                 f"set start == final to make the constant schedule explicit."
+            )
+        if self.end_epoch is not None and not (
+                self.warmup_epochs < self.end_epoch <= self.total_epochs - 1):
+            raise ValueError(
+                f"{self.name}.end_epoch={self.end_epoch} must be after warmup_epochs="
+                f"{self.warmup_epochs} and no later than the last epoch "
+                f"({self.total_epochs - 1}), or the ramp would be empty or never finish."
             )
 
     # -- constructors ---------------------------------------------------------
@@ -95,6 +114,7 @@ class Schedule:
             warmup_epochs=int(cfg.get("warmup_epochs", 0)),
             total_epochs=total_epochs,
             name=name,
+            end_epoch=end_epoch_from_config(cfg),
         )
 
     # -- evaluation -----------------------------------------------------------
@@ -106,7 +126,8 @@ class Schedule:
         # Reach `final` at the LAST epoch (total_epochs - 1), not one past the
         # end, so a run that trains for exactly total_epochs actually arrives at
         # the final value rather than stopping short of it.
-        last = max(self.total_epochs - 1, self.warmup_epochs + 1)
+        last = (self.end_epoch if self.end_epoch is not None
+                else max(self.total_epochs - 1, self.warmup_epochs + 1))
         if epoch >= last:
             return self.final
         progress = (epoch - self.warmup_epochs) / (last - self.warmup_epochs)
@@ -129,8 +150,9 @@ class Schedule:
     def describe(self) -> str:
         if self.start == self.final:
             return f"{self.name}=const({self.start:g})"
+        end = "" if self.end_epoch is None else f", final at epoch {self.end_epoch}"
         return (f"{self.name}={self.start:g} -> {self.final:g} "
-                f"(hold {self.warmup_epochs}, over {self.total_epochs} epochs)")
+                f"(hold {self.warmup_epochs}{end}, over {self.total_epochs} epochs)")
 
 
 @dataclass

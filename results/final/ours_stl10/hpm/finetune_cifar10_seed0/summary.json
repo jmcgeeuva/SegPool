@@ -1,0 +1,4 @@
+{
+  "cifar10/finetune/top1": 0.9532,
+  "cifar10/finetune/best_top1": 0.9532
+}

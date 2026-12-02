@@ -136,23 +136,7 @@ class TestCacheIntegrity(unittest.TestCase):
             self.assertEqual(len(CachedSegmentationDataset(Sources(sources), cache, 32)), 3)
 
 
-class TestModelUsesTheCache(unittest.TestCase):
-
-    def test_given_labels_replace_the_segmenter(self):
-        from tests.test_segpool import build
-        model = build(1.0).train()
-
-        def refuse(_images):
-            raise AssertionError("segmented on the fly despite labels from the cache")
-        model.mask_generator.segment_batch = refuse
-        images = torch.randn(2, 3, 64, 64)
-        labels = torch.as_tensor(np.stack([blocks(64, 64)] * 2), dtype=torch.int32)
-        out = model(images, seg_labels=labels)
-        self.assertTrue(torch.isfinite(out["loss"]))
-        metrics = out["mask_metrics"]
-        self.assertIn("segpool_target_defined", metrics)
-        self.assertIn("segpool_pair_agreement", metrics)
-        self.assertTrue(0.0 <= float(metrics["segpool_pair_agreement"]) <= 1.0)
+# TestModelUsesTheCache (it built our own segpool) moved to "workdir/Old SegPool Code" on 2026-11-26.
 
 
 if __name__ == "__main__":

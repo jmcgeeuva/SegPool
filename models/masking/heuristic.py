@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from .base import MaskGenerator, register_mask_generator
+from .base import MaskGenerator, _exact_topk, register_mask_generator
 
 
 @register_mask_generator("random")
@@ -166,4 +166,62 @@ class BlockMask(MaskGenerator):
                 flat[add] = True
             out[b] = flat.astype(np.float32)
 
+        return torch.from_numpy(out).to(device=scores.device, dtype=scores.dtype)
+
+
+@register_mask_generator("segment_random")
+class SegmentRandomMask(MaskGenerator):
+    """Random WHOLE-segment masking: the shape control for SegPool.
+
+    Masks whole SAM 2 regions (the same cached label maps SegPool reads) in a
+    random order, with no predictor and no loss signal, until exactly k patches
+    are masked. It answers whether SegPool's gains come from LEARNED object-level
+    selection or merely from hiding segment-shaped, contiguous regions.
+
+    A patch belongs to the region covering most of its pixels. Regions are drawn
+    in a uniformly random order and every patch of a drawn region is masked; the
+    region that crosses the budget is trimmed at random, so at most one region is
+    partially masked and the budget is exact, as for every other source.
+
+    Without label maps (evaluation passes carry none, see models/mae.py) it falls
+    back to uniform random masking.
+    """
+
+    is_learned = False
+    requires_segmentation = True
+    #: the cached SAM 2 label maps (data.segmentation_cache), as for segpool
+    segmenter = "sam2"
+
+    def score(self, tokens: torch.Tensor, ctx: dict) -> torch.Tensor:
+        return torch.rand(tokens.shape[:2], device=tokens.device, dtype=torch.float32)
+
+    def segment_batch(self, images: torch.Tensor) -> torch.Tensor:
+        raise ValueError("segment_random needs precomputed SAM 2 label maps: set "
+                         "data.segmentation_cache=auto")
+
+    def select(self, scores: torch.Tensor, k: int, ctx: dict) -> torch.Tensor:
+        labels = ctx.get("seg_labels")
+        if labels is None:
+            return _exact_topk(scores, k, gumbel=False)
+        h, w = self.grid_size
+        batch, height, width = labels.shape
+        ph, pw = height // h, width // w
+        patches = (labels[:, :h * ph, :w * pw].reshape(batch, h, ph, w, pw)
+                   .permute(0, 1, 3, 2, 4).reshape(batch, h * w, ph * pw)).long()
+        majority = torch.mode(patches, dim=-1).values.cpu().numpy()      # (B, N)
+        rng = np.random.default_rng(torch.randint(0, 2 ** 31 - 1, (1,)).item())
+        out = np.zeros((batch, h * w), dtype=np.float32)
+        for b in range(batch):
+            regions = np.unique(majority[b])
+            rng.shuffle(regions)
+            chosen = 0
+            for region in regions:
+                members = np.flatnonzero(majority[b] == region)
+                room = k - chosen
+                if members.size > room:
+                    members = rng.choice(members, size=room, replace=False)
+                out[b, members] = 1.0
+                chosen += members.size
+                if chosen == k:
+                    break
         return torch.from_numpy(out).to(device=scores.device, dtype=scores.dtype)

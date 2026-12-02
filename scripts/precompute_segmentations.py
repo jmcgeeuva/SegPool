@@ -108,6 +108,7 @@ def build_meta(args, seg_args, size: int, total: int) -> dict:
     from scripts.sam_preview import PARTITION, SAM2_GENERATE, SAM2_HOLE_FILL
     return {
         "dataset": args.dataset, "split": args.split, "backbone": args.backbone,
+        **({"slic_region_patches": args.slic_region_patches} if args.backbone == "slic" else {}),
         "model": seg_args.model, "size": size, "patch_size": args.patch_size,
         "num_images": total, "chunk_size": args.chunk_size, "dtype": "uint16",
         "layout": "rows_<start>_<end>.npy = flat uint16 region ids of images "
@@ -230,6 +231,8 @@ def main() -> int:
     parser.add_argument("--chunk-size", type=int, default=250)
     parser.add_argument("--img-size", type=int, default=224)
     parser.add_argument("--patch-size", type=int, default=16)
+    parser.add_argument("--slic-region-patches", type=float, default=16.0,
+                        help="slic only: target region AREA in patches (recorded in meta.json)")
     parser.add_argument("--limit", type=int, default=None,
                         help="only the first N images -- for testing the pipeline")
     parser.add_argument("--cache-root", default=None)
@@ -254,7 +257,7 @@ def main() -> int:
         dataset=args.dataset, split=args.split, img_size=args.img_size,
         patch_size=args.patch_size, points_per_side=16, pred_iou_thresh=0.88,
         stability_score_thresh=0.95, use_fast=False, yolo_conf=0.25,
-        min_region_patches=0.0, slic_region_patches=16.0)
+        min_region_patches=0.0, slic_region_patches=args.slic_region_patches)
     size = segment_resolution(seg_args)
 
     data = build_dataset(args.dataset, split=args.split, img_size=args.img_size,

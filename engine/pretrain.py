@@ -27,7 +27,7 @@ from engine.utils import (
 )
 from engine.visualize import frequency_figure, mask_figure, segpool_figure
 from models.mae import MaskedAutoencoder
-from models.masking.schedule import LearnedFraction, Schedule
+from models.masking.schedule import LearnedFraction, Schedule, end_epoch_from_config
 from models.patchify import patchify
 
 
@@ -52,15 +52,27 @@ def build_schedules(cfg: dict) -> tuple[Schedule, LearnedFraction]:
             warmup_epochs=int(fraction_cfg.get("warmup_epochs", 0)),
             total_epochs=epochs,
             name="learned_fraction",
+            end_epoch=end_epoch_from_config(fraction_cfg),
         )
     return ratio, learned_fraction
 
 
 def build_model(cfg: dict, ratio: Schedule, learned_fraction: LearnedFraction) -> MaskedAutoencoder:
     model_cfg, mask_cfg = cfg["model"], cfg["mask"]
+    mask_kwargs = dict(mask_cfg.get("kwargs", {}))
+    blend_cfg = mask_cfg.get("segment_blend_schedule")
+    if blend_cfg is not None:
+        # beta(t), segpool only: how segment-shaped the scorer's top-k picks are.
+        # A Schedule like r(t) and rho(t) -- hold `start`, then linear to `final`.
+        start = float(blend_cfg.get("start", 0.0))
+        mask_kwargs["segment_blend"] = Schedule(
+            start=start, final=float(blend_cfg.get("final", start)),
+            warmup_epochs=int(blend_cfg.get("warmup_epochs", 0)),
+            total_epochs=int(cfg["train"]["epochs"]), name="segment_blend",
+            end_epoch=end_epoch_from_config(blend_cfg))
     return MaskedAutoencoder(
         mask_source=mask_cfg["source"],
-        mask_kwargs=dict(mask_cfg.get("kwargs", {})),
+        mask_kwargs=mask_kwargs,
         ratio_schedule=ratio,
         learned_fraction=learned_fraction,
         model_name=model_cfg.get("name", "vit_base_patch16_224"),
@@ -136,6 +148,12 @@ def pretrain(cfg: dict, out_dir: Path, rank: int = 0, world: int = 1,
         raise ValueError(
             f"segmenter {generator.segmenter!r} needs precomputed label maps: set "
             f"data.segmentation_cache=auto (see scripts/precompute_segmentations.py)")
+    if (getattr(generator, "requires_segmentation", False)
+            and getattr(generator, "segmenter", None) == "slic"
+            and cfg["data"].get("segmentation_cache")):
+        # The only cache on disk is SAM 2's; with it set, mae.forward would hand
+        # SAM 2 labels to a generator configured for SLIC -- a silent mislabel.
+        raise ValueError("segmenter 'slic' runs online: set data.segmentation_cache=null")
     loader, dataset = build_loader(cfg, rank, world)
 
     logger = RunLogger(
@@ -221,12 +239,12 @@ def pretrain(cfg: dict, out_dir: Path, rank: int = 0, world: int = 1,
         if warnings:
             logger.flag_run(f"epoch {epoch}: " + "; ".join(warnings))
 
+        # Every figure on one schedule: every viz_every epochs, and the last.
         if is_main_process() and (epoch % viz_every == 0 or epoch == epochs - 1):
-            _log_visualizations(core, probe_batch, frequency_map, mask_summary,
-                                epoch, cfg, logger)
-        # Every epoch, not every viz_every: it costs no forward, only a figure.
-        if is_main_process() and last_batch is not None:
-            _log_segpool(last_batch, core, epoch, iters_per_epoch, cfg, logger)
+            _log_visualizations(last_batch, core, frequency_map, mask_summary,
+                                epoch, iters_per_epoch, cfg, logger)
+            if last_batch is not None:
+                _log_segpool(last_batch, core, epoch, iters_per_epoch, cfg, logger)
 
         diagnostics.reset()
 
@@ -259,8 +277,8 @@ def _train_one_epoch(model, core, loader, optimizer, scheduler, scaler, amp_dtyp
     # Mask-source metrics, each averaged over the steps that reported it.
     metric_sums: dict[str, float] = {}
     metric_counts: dict[str, int] = {}
-    # The last step's segpool tensors, overwritten every step, for the
-    # end-of-epoch figure. Stays None for every other mask source.
+    # The last step's tensors, overwritten every step, for the end-of-epoch
+    # figures: masks for every source, and segpool's own.
     last_batch = None
     start = time.time()
 
@@ -302,13 +320,7 @@ def _train_one_epoch(model, core, loader, optimizer, scheduler, scaler, amp_dtyp
         # carries; one variance over the patchified batch, negligible next to the
         # forward pass. Answers "what is the policy actually selecting".
         diagnostics.update_content(out["mask_out"], patchify(images, core.patch_size).var(dim=-1))
-        if out.get("segpool_target") is not None:
-            last_batch = {
-                "images": images.detach(), "labels": out["seg_labels"],
-                "is_masked": out["mask_out"].is_masked, "loss": out["recon_per_patch"],
-                "target": out["segpool_target"], "target_valid": out["segpool_target_valid"],
-                "recon_loss": float(out["recon_loss"]), "step": step,
-            }
+        last_batch = _last_batch(images, out, step)
         totals["loss"] += float(out["loss"])
         totals["recon_loss"] += float(out["recon_loss"])
         totals["aux_loss"] += float(out["aux_loss"])
@@ -336,13 +348,33 @@ def _train_one_epoch(model, core, loader, optimizer, scheduler, scaler, amp_dtyp
     return epoch_metrics, last_batch
 
 
+def _last_batch(images: torch.Tensor, out: dict, step: int) -> dict:
+    """What the end-of-epoch figures draw: this training step's own tensors.
+
+    Detached references, not copies. Overwritten by the next step, so only the
+    epoch's last batch survives to be drawn. The segpool entries (labels,
+    target, target_valid) are None for every other mask source.
+    """
+    def detached(t):
+        return t.detach() if torch.is_tensor(t) else t
+    return {
+        "images": images.detach(), "is_masked": out["mask_out"].is_masked,
+        "pred": detached(out["pred"]), "patch_mean": detached(out["patch_mean"]),
+        "patch_std": detached(out["patch_std"]), "loss": out["recon_per_patch"],
+        "labels": out.get("seg_labels"), "target": out.get("segpool_target"),
+        "target_valid": out.get("segpool_target_valid"),
+        "recon_loss": float(out["recon_loss"]), "step": step,
+    }
+
+
 def _make_probe_batch(loader, device, size: int = 8) -> torch.Tensor:
     """A fixed batch, held for the life of the run.
 
-    Mask stability and the visualisations must be measured on the SAME images
-    every epoch. Measured on fresh batches, a change in the mask would confound
-    a change in the policy with a change in the input, and the stability metric
-    would be meaningless.
+    Mask stability must be measured on the SAME images every epoch. Measured on
+    fresh batches, a change in the mask would confound a change in the policy
+    with a change in the input, and the stability metric would be meaningless.
+    The masks figure is NOT drawn from this batch: it shows the epoch's last
+    training batch instead (see _log_visualizations).
     """
     batch = next(iter(loader))
     images = batch[0] if isinstance(batch, (list, tuple)) else batch
@@ -364,18 +396,26 @@ def _run_probe(core, probe_batch: torch.Tensor, epoch: int, stability: MaskStabi
 
 
 @torch.no_grad()
-def _log_visualizations(core, probe_batch, frequency_map, mask_summary, epoch, cfg, logger):
-    was_training = core.training
-    core.eval()
-    try:
-        out = core(probe_batch, epoch=epoch)
-    finally:
-        core.train(was_training)
-    title = f"{cfg['mask']['source']} | epoch {epoch}"
-    logger.log_image("masks", mask_figure(
-        probe_batch, out["mask_out"].is_masked, out["pred"], core.patch_size,
-        core.grid_size, patch_mean=out["patch_mean"], patch_std=out["patch_std"],
-        title=title), epoch=epoch)
+def _log_visualizations(last_batch, core, frequency_map, mask_summary, epoch,
+                        iters_per_epoch, cfg, logger):
+    """The masks figure for the epoch's LAST training batch, and the frequency map.
+
+    The masks figure draws what that training step actually did -- its crops,
+    the mask, and the reconstruction its loss was computed on -- rather than a
+    separate eval-mode forward. The frequency map covers the whole epoch.
+    """
+    import matplotlib.pyplot as plt
+    if last_batch is not None:
+        figure = mask_figure(
+            last_batch["images"], last_batch["is_masked"], last_batch["pred"],
+            core.patch_size, core.grid_size, patch_mean=last_batch["patch_mean"],
+            patch_std=last_batch["patch_std"],
+            max_samples=int(cfg.get("diagnostics", {}).get("visualize_samples", 8)),
+            title=f"{cfg['mask']['source']} | epoch {epoch} | last training batch "
+                  f"(step {last_batch['step'] + 1}/{iters_per_epoch}) | "
+                  f"L_rec {last_batch['recon_loss']:.4f}")
+        logger.log_image("masks", figure, epoch=epoch)
+        plt.close(figure)
     logger.log_image("mask_frequency", frequency_figure(
         frequency_map, core.grid_size, mask_summary["mask/ratio_target"],
         title=cfg["mask"]["source"]), epoch=epoch)
@@ -388,21 +428,27 @@ def _log_segpool(last_batch, core, epoch, iters_per_epoch, cfg, logger):
     Everything drawn is what that training step actually used -- its crops, their
     regions, the mask f_theta chose, the loss, and the target G the ranking loss
     was trained against -- so nothing is recomputed here. Only the first
-    `diagnostics.segpool_samples` images (default 8) are drawn; a 64-row figure
-    would be unreadable.
+    `diagnostics.visualize_samples` images (default 8) are drawn -- the same
+    ones as the masks figure, row for row; a 64-row figure would be unreadable.
+
+    Every other source has no regions or target, and gets the same figure cut
+    to image | L_rec per patch, saved as loss_profile_epochNNNN.png -- the loss
+    profile to set beside a segpool run's.
     """
     import matplotlib.pyplot as plt
     generator = core.mask_generator
-    samples = int(cfg.get("diagnostics", {}).get("segpool_samples", 8))
+    samples = int(cfg.get("diagnostics", {}).get("visualize_samples", 8))
+    name = "segpool" if last_batch["target"] is not None else "loss_profile"
     figure = segpool_figure(
         last_batch["images"], last_batch["labels"], last_batch["is_masked"],
         last_batch["loss"], last_batch["target"], last_batch["target_valid"],
-        core.patch_size, generator.shrinkage, segmenter=generator.segmenter,
+        core.patch_size, getattr(generator, "shrinkage", 1.0),
+        segmenter=getattr(generator, "segmenter", ""),
         max_samples=samples,
         title=f"{cfg['mask']['source']} | epoch {epoch} | last training batch "
               f"(step {last_batch['step'] + 1}/{iters_per_epoch}) | "
               f"L_rec {last_batch['recon_loss']:.4f}")
-    logger.log_image("segpool", figure, epoch=epoch)
+    logger.log_image(name, figure, epoch=epoch)
     plt.close(figure)
-    print(f"[segpool] epoch {epoch}: {logger.out_dir / 'images' / f'segpool_epoch{epoch:04d}.png'}",
+    print(f"[{name}] epoch {epoch}: {logger.out_dir / 'images' / f'{name}_epoch{epoch:04d}.png'}",
           flush=True)

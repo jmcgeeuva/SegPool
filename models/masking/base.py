@@ -134,16 +134,25 @@ def reverse_gradient(x: torch.Tensor, scale: float) -> torch.Tensor:
 def apply_mask(tokens: torch.Tensor,
                mask_value: torch.Tensor,
                mask_token: torch.Tensor) -> torch.Tensor:
-    """z_tilde = z - m * (z - z_MASK).
+    """z_tilde = z - m * (z - z_MASK), computed as (1 - m) * z + m * z_MASK.
 
     tokens     : (B, N, D)
     mask_value : (B, N)
     mask_token : (1, 1, D) or (1, N, D)
+
+    The two forms are the same function with the same gradients, but only the
+    second is EXACT for a binary mask: 0 * z is exactly 0 and 1 * z_MASK exactly
+    z_MASK in every float format. The first is not. Under bf16 autocast its
+    subtraction left a rounding residue of the original token at every masked
+    position (~1e-4 against |z| ~ 0.1, linearly decodable to R^2 = 0.34), and a
+    model trained that way reconstructed by reading the residue instead of the
+    context: L1 0.21 with it, 0.93 without. tests/test_masking.py asserts exact
+    equality under bf16 so the leak cannot return.
     """
     if mask_value.dim() != 2:
         raise ValueError(f"mask_value must be (B, N), got {tuple(mask_value.shape)}")
     m = mask_value.unsqueeze(-1).to(tokens.dtype)
-    return tokens - m * (tokens - mask_token.to(tokens.dtype))
+    return (1 - m) * tokens + m * mask_token.to(tokens.dtype)
 
 
 # --------------------------------------------------------------------------- #
@@ -429,6 +438,9 @@ class MaskGenerator(nn.Module, ABC):
             hard = self.select(scores, k_learned, ctx)
         else:
             hard = torch.zeros_like(scores)
+        # The scorer's own picks, before the random fill -- so a source can
+        # compare the loss on the patches it chose with the loss on random ones.
+        ctx["_learned_pick"] = hard.detach()
 
         k_random = k - k_learned
         if k_random > 0:

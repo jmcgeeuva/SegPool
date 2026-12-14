@@ -1,7 +1,8 @@
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
-runs/
+# no trailing slash: runs is a symlink to scratch
+runs
 workdir/
 logs/
 wandb/
@@ -16,3 +17,17 @@ outputs/
 # baselines/notes/, which is the one subdirectory kept.
 baselines/*/
 !baselines/notes/
+# My changes to the HPM clone, as patches on upstream c15ae90.
+!baselines/patches/
+# My ADE20K converter and config; the mmsegmentation clone itself stays out.
+!baselines/seg/
+baselines/seg/mmsegmentation/
+# Overleaf clone: its own git repo, synced with Overleaf separately.
+paper/
+node_modules/
+# LaTeX build files (the built PDF is kept).
+paper_tip/**/*.aux
+paper_tip/**/*.bbl
+paper_tip/**/*.blg
+paper_tip/**/*.log
+paper_tip/**/*.out

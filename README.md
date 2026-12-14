@@ -47,7 +47,7 @@ conda activate bound                                  # torch 2.5.1, timm 1.0.19
 python -m data.prepare.fetch --list                   # what is staged
 python -m data.prepare.fetch stl10 cifar10            # login node only
 
-python -m unittest discover -s tests                  # 34 tests, ~5s
+python -m unittest discover -s tests                  # 96 tests, ~2 min
 python main.py --list-sources                         # every mask source
 
 sbatch scripts/slurm/smoke.sbatch unet                # 1 GPU, 256 images, 2 epochs

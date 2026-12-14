@@ -1,0 +1,555 @@
+{
+ "tag": "paper-asilomar2026",
+ "files": {
+  "main.py": {
+   "source": "LM:main.py",
+   "source_sha256": "a7e67d85c8605367cc2e6a96dafa84f2ce1d07a456f652874a6f40f413d140db",
+   "edited": false
+  },
+  "data/__init__.py": {
+   "source": "LM:data/__init__.py",
+   "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "edited": false
+  },
+  "data/datasets.py": {
+   "source": "LM:data/datasets.py",
+   "source_sha256": "fb3819e2f3e466bdfea9be2fce8e8f39b059f7c96ecca6f8e692cff6c0d64a20",
+   "edited": false
+  },
+  "data/segcache.py": {
+   "source": "LM:data/segcache.py",
+   "source_sha256": "55bb0c9ce5d2e10791f85b19b47b20912c19f6c34a4739ae068bf88177161181",
+   "edited": false
+  },
+  "data/prepare/__init__.py": {
+   "source": "LM:data/prepare/__init__.py",
+   "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "edited": false
+  },
+  "data/prepare/fetch.py": {
+   "source": "LM:data/prepare/fetch.py",
+   "source_sha256": "cba39b8cc5a7323033907c29c9dbc1c704b80edbf8098555f2029e29a4db8260",
+   "edited": false
+  },
+  "engine/__init__.py": {
+   "source": "LM:engine/__init__.py",
+   "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "edited": false
+  },
+  "engine/diagnostics.py": {
+   "source": "LM:engine/diagnostics.py",
+   "source_sha256": "4ca0c14d53bfbc345f29ba3916b6ec0498ba20ff94cf1372b42a09d1a5ae8490",
+   "edited": false
+  },
+  "engine/eval.py": {
+   "source": "LM:engine/eval.py",
+   "source_sha256": "653c97e6757172bddc06e7260aa5cc3bcd6efa9812e20933efe552f07eefd8c7",
+   "edited": false
+  },
+  "engine/finetune.py": {
+   "source": "LM:engine/finetune.py",
+   "source_sha256": "7805bc64bdb892f9b3ccd428c693fb8b8e6ae54eaf3abc4b1d5cb352e2d6a16c",
+   "edited": false
+  },
+  "engine/logging.py": {
+   "source": "LM:engine/logging.py",
+   "source_sha256": "d436795c1f714ca289559cac9afbd41524f6560ba1945b869175f061f3f5f461",
+   "edited": false
+  },
+  "engine/pretrain.py": {
+   "source": "LM:engine/pretrain.py",
+   "source_sha256": "613764f1b99b44620cab575ba60522e57e73c21e76b9bbc31ff2369c4a319b24",
+   "edited": false
+  },
+  "engine/utils.py": {
+   "source": "LM:engine/utils.py",
+   "source_sha256": "7640fcc2702e36b4faef9e2d9c8d12fe3cfa5374a37a2f3f68443d3c8b0f56a1",
+   "edited": false
+  },
+  "engine/visualize.py": {
+   "source": "LM:engine/visualize.py",
+   "source_sha256": "9afa227a04cb9d57f986d6dd7213f368db53555747efaf06458c5ffad058024a",
+   "edited": false
+  },
+  "models/__init__.py": {
+   "source": "LM:models/__init__.py",
+   "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "edited": false
+  },
+  "models/backbone.py": {
+   "source": "LM:models/backbone.py",
+   "source_sha256": "925cce362efb6e9edee6ea546a155f7348ccbf28d80d9c881c5c6bc4a265beb4",
+   "edited": false
+  },
+  "models/decoder.py": {
+   "source": "LM:models/decoder.py",
+   "source_sha256": "6860215806853af829ed46ea8702e96b3e702bb42b6bce3f6e77fb426dcb6d4a",
+   "edited": false
+  },
+  "models/mae.py": {
+   "source": "LM:models/mae.py",
+   "source_sha256": "55cb5a0d6b0f3ea129656bcca40183b4f51c334325423d342a7cd1b08435e98f",
+   "edited": false
+  },
+  "models/patchify.py": {
+   "source": "LM:models/patchify.py",
+   "source_sha256": "1f86032cdb691be07f31afc07b7af085cd3b41c0a1b1bb0932c29b731842e24a",
+   "edited": false
+  },
+  "models/masking/__init__.py": {
+   "source": "LM:models/masking/__init__.py",
+   "source_sha256": "76e8865f6c9f5c013c30006f381f261ad953d3e2b67a881187fe31eb8278885f",
+   "edited": false
+  },
+  "models/masking/base.py": {
+   "source": "LM:models/masking/base.py",
+   "source_sha256": "78514f124ec5f18cf76483af61d430bdf49cb078f4585f2b43332ca8e4f7e534",
+   "edited": false
+  },
+  "models/masking/controls.py": {
+   "source": "LM:models/masking/controls.py",
+   "source_sha256": "fe7fab2c01134d32f6d2317c7274b9e691a5e4c4fff9c577d2f203d8492063ce",
+   "edited": false
+  },
+  "models/masking/heuristic.py": {
+   "source": "LM:models/masking/heuristic.py",
+   "source_sha256": "53ddb3e273fa7be7c669aa9b1e9e1ddfbc646ec120df62b366021e7c7cfa4bbe",
+   "edited": false
+  },
+  "models/masking/learned.py": {
+   "source": "LM:models/masking/learned.py",
+   "source_sha256": "4de66aa852f9951f37112674e1638ee16149213f92edc67418eb96e465e4fdaf",
+   "edited": false
+  },
+  "models/masking/prior.py": {
+   "source": "LM:models/masking/prior.py",
+   "source_sha256": "ac8cf70d64da6ab595ef133ffbc6700ecaa94ed5667ee50214c04a60098886a9",
+   "edited": false
+  },
+  "models/masking/schedule.py": {
+   "source": "LM:models/masking/schedule.py",
+   "source_sha256": "d41d0217935c01628e019b1a6cff2c9c4f77531bc3d377abe6abab608527eb73",
+   "edited": false
+  },
+  "tasks/__init__.py": {
+   "source": "LM:tasks/__init__.py",
+   "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "edited": false
+  },
+  "tasks/segmentation.py": {
+   "source": "LM:tasks/segmentation.py",
+   "source_sha256": "1d886bb5c3c94653736985e5ebeb08d40ee11d9a1c0ddef36c106826224c5a40",
+   "edited": false
+  },
+  "configs/base.yaml": {
+   "source": "LM:configs/base.yaml",
+   "source_sha256": "27fee4194c756b27a130ad781856ee3fafefe3e56ba16422a972039e3a95acc4",
+   "edited": false
+  },
+  "configs/pretrain/stl10.yaml": {
+   "source": "LM:configs/pretrain/stl10.yaml",
+   "source_sha256": "b20d4e6b23fc915d91f47875ef75bbd8a317e29b0ca4f17f35e2f1c032746bd7",
+   "edited": false
+  },
+  "scripts/convert_hpm_orig.py": {
+   "source": "LM:scripts/convert_hpm_orig.py",
+   "source_sha256": "a3826b762e68441a984dc495899d7f60bb7528a69489f2795d3ebb6a7c7492d6",
+   "edited": true
+  },
+  "scripts/precompute_segmentations.py": {
+   "source": "LM:scripts/precompute_segmentations.py",
+   "source_sha256": "d39e877bcf33bbf6672d76677fa1f3a20fe515d4e7289067c806445ac6857f85",
+   "edited": false
+  },
+  "scripts/sam_preview.py": {
+   "source": "LM:scripts/sam_preview.py",
+   "source_sha256": "d1194d68368d689dba622ea8eb9cddf03893138e485a8c7a77b4a151cfe956b5",
+   "edited": false
+  },
+  "scripts/transfer_suite.py": {
+   "source": "LM:scripts/transfer_suite.py",
+   "source_sha256": "0e979b2755cbd6cdd52ea72ab33f2c536a66e100e88eceac8ef6a8b4f6509caf",
+   "edited": false
+  },
+  "scripts/slurm/common.sh": {
+   "source": "LM:scripts/slurm/common.sh",
+   "source_sha256": "8c1a8cb917546c54568fb19c91d1df8276d511dc578548a7d6ad35026a41b568",
+   "edited": false
+  },
+  "scripts/slurm/eval.sbatch": {
+   "source": "LM:scripts/slurm/eval.sbatch",
+   "source_sha256": "28e32c6fa2ff7c7db2a4c4166eb7fe1ae05421e857bb105face3598cb1e40794",
+   "edited": true
+  },
+  "scripts/slurm/transfer_suite.sbatch": {
+   "source": "LM:scripts/slurm/transfer_suite.sbatch",
+   "source_sha256": "c64b4064b309447d002ae774bc4cb0ee0961f1bacde89164d1b9c9d069010a44",
+   "edited": true
+  },
+  "scripts/slurm/finetune.sbatch": {
+   "source": "LM:scripts/slurm/finetune.sbatch",
+   "source_sha256": "191b04fff2e9d8254251c0c437b323df2c14f7b25be6565529139d0bc98d43c1",
+   "edited": true
+  },
+  "scripts/slurm/hpm_orig_convert_wait.sbatch": {
+   "source": "LM:scripts/slurm/hpm_orig_convert_wait.sbatch",
+   "source_sha256": "02a3dc144b9e0f131c2ce790dff8fcae5fa2a34cf4e2ddc42ea110c743fbbef3",
+   "edited": true
+  },
+  "scripts/slurm/hpm_orig_eval_chain.sh": {
+   "source": "LM:scripts/slurm/hpm_orig_eval_chain.sh",
+   "source_sha256": "f05e3702c89282c7504505c77f4d80c9dfa3a52ff17c17f7fa571500b244eec8",
+   "edited": true
+  },
+  "scripts/slurm/hpm_orig_pretrain.sbatch": {
+   "source": "LM:scripts/slurm/hpm_orig_pretrain.sbatch",
+   "source_sha256": "46d198f3f9341b0d9800fc5222754bc83752115c65f15c6fd4698686478b52f7",
+   "edited": true
+  },
+  "scripts/slurm/download_segmentations.sbatch": {
+   "source": "LM:scripts/slurm/download_segmentations.sbatch",
+   "source_sha256": "896edab73f1a375da1dfafac388b2da34fd660783633bd139b5c4f4d3a2659d9",
+   "edited": true
+  },
+  "scripts/slurm/parallel_download_segmentations.sbatch": {
+   "source": "LM:scripts/slurm/parallel_download_segmentations.sbatch",
+   "source_sha256": "7ebffa302048b35d5bb05ea4dd757a715df21cb99ec67e0b3a6572f548d0e540",
+   "edited": true
+  },
+  "hpm/LICENSE": {
+   "source": "HPM:LICENSE",
+   "source_sha256": "8c6512a3d6569935f7971a685507a3f899535967ec5aa603378fdd1781f4947d",
+   "edited": false
+  },
+  "hpm/README.md": {
+   "source": "HPM:README.md",
+   "source_sha256": "c2a02ae32258734e9709086c9255b7e0daf36e501e38eaed0202e61d2d7b36ff",
+   "edited": false
+  },
+  "hpm/main_pretrain.py": {
+   "source": "HPM:main_pretrain.py",
+   "source_sha256": "6f299196f692fd8965cc300d8f85fea61fb00e4eb9de4de0f86a57c7553a4a73",
+   "edited": false
+  },
+  "hpm/engine_pretrain.py": {
+   "source": "HPM:engine_pretrain.py",
+   "source_sha256": "d21e477d5f91293634b3efb46022ead8d4f2578c77880c19771c1c6173a81fe8",
+   "edited": false
+  },
+  "hpm/mask_transform.py": {
+   "source": "HPM:mask_transform.py",
+   "source_sha256": "5df95c768bc48e24b32331863657d6b6874a088f53436e070008d1b4ebc21d39",
+   "edited": false
+  },
+  "hpm/models_clip.py": {
+   "source": "HPM:models_clip.py",
+   "source_sha256": "af1021249cd64d9776d381eea5b2730d7a331ccb894b43a1ab7ed7c361e2e33e",
+   "edited": false
+  },
+  "hpm/models_mae.py": {
+   "source": "HPM:models_mae.py",
+   "source_sha256": "695edbbfe0da2de1d28e25e8a1d868b44317a59c5582e87b18955a454db40302",
+   "edited": false
+  },
+  "hpm/models_mae_learn_feature_loss.py": {
+   "source": "HPM:models_mae_learn_feature_loss.py",
+   "source_sha256": "5ff3e063ae8c31a353c551dcbbc50e778a427c1507fe0a2d571a5f3a8389f146",
+   "edited": false
+  },
+  "hpm/models_mae_learn_loss.py": {
+   "source": "HPM:models_mae_learn_loss.py",
+   "source_sha256": "7d9afe3c13a3a90391373ddac5d895075897df5d7027ccc902c1a81c48751ccf",
+   "edited": false
+  },
+  "hpm/segpool_hpm.py": {
+   "source": "HPM:segpool_hpm.py",
+   "source_sha256": "0eea49d484bda28f09f7333953dec851dffb45a7004172ccde2e6ebf0d28d184",
+   "edited": true
+  },
+  "hpm/segpool_target.py": {
+   "source": "HPM:segpool_target.py",
+   "source_sha256": "bc76af461c9f8379609769e4abf19cc8dafb620ae4976656d26a06ca4b9945f9",
+   "edited": false
+  },
+  "hpm/controls_hpm.py": {
+   "source": "HPM:controls_hpm.py",
+   "source_sha256": "64d5dc3a7fc9489bd451c5c9af4129f4c1264b8618bea5bd27a11b41c7d58d2c",
+   "edited": true
+  },
+  "hpm/util/datasets.py": {
+   "source": "HPM:util/datasets.py",
+   "source_sha256": "0adca658f7d71215f74de0119c2b4eaf78b1dde727c3ff869bbc2c4fd3820c34",
+   "edited": false
+  },
+  "hpm/util/lr_sched.py": {
+   "source": "HPM:util/lr_sched.py",
+   "source_sha256": "11bac52e26ce4317ef5a010f7ec85211ee225334d61e30e3f4c70184d7717dc8",
+   "edited": false
+  },
+  "hpm/util/misc.py": {
+   "source": "HPM:util/misc.py",
+   "source_sha256": "9efe4536bd898984c5d56294876b9d1124ceaa06a58537f512a94a2a84b11d0d",
+   "edited": false
+  },
+  "hpm/util/pos_embed.py": {
+   "source": "HPM:util/pos_embed.py",
+   "source_sha256": "07690b7736c506ff0102484da96eaa1ddf9c949d7e29b210a5b0d5abca2bb4ef",
+   "edited": false
+  },
+  "hpm/util/utils.py": {
+   "source": "HPM:util/utils.py",
+   "source_sha256": "3c6b58a4a318cf10384d566393e674d40d2ede941966f061b58803a766eb8cc2",
+   "edited": false
+  },
+  "configs/eval/stl10_eval.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/random500_fix_stl10_s0/config.json",
+   "source_sha256": "4b5d770963b74d50ae19cedab82803f7cbd824fa32a12d60f97e920675e4b947",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/maeorig500_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/maeorig500_epoch0499/summary.json",
+   "source_sha256": "4b4fbbda050de7b75a6a24f91483ee09d268278b50320190a67487d0ebd22251",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/maeorig500_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/maeorig500_epoch0499/transfer_suite.json",
+   "source_sha256": "703a1e3f0e7b7c21f9d5522e3363ce7c75fc1f20868977c1679c7d33bfdb6eae",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/maeorig500_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/maeorig500_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "e77c95c68bb71f70d2aae2df5630225449df58f4d2ba7365e98ea77eacc7cb38",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/maeorig500_s1_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/maeorig500_s1_epoch0499/summary.json",
+   "source_sha256": "ca5ea1d507413849bd4153932d3c2b667a40045cce683524d57076c3b94b16a1",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/maeorig500_s1_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/maeorig500_s1_epoch0499/transfer_suite.json",
+   "source_sha256": "6aaf0cabdb7fc74b2d518bc2ba73468ff320dd55c389666d6ef3fcae84528ddd",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/maeorig500_s1_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/maeorig500_s1_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "1074ca8d1d9dcda3b6701f365268d4d9e921184a28637bb16a0f7a4d6695713f",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/maeorig500_s2_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/maeorig500_s2_epoch0499/summary.json",
+   "source_sha256": "183343192e47cffcba88b2a4b27e95f9f48719ab313018d5b275fe328f9c26fa",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/maeorig500_s2_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/maeorig500_s2_epoch0499/transfer_suite.json",
+   "source_sha256": "0ed8ec6ea37f0f5d893d5d2106ac1ade4c6ab0f940077f65919b4d5719afd78c",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/maeorig500_s2_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/maeorig500_s2_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "28413c2d9155ed88526880e95acc9f1a50d00f06bfd234d10751dddeca4ebf80",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/hpmorig500_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/hpmorig500_epoch0499/summary.json",
+   "source_sha256": "4024e028c7eb01917bc8aa58a5621d767013f6b4b68fd83ba7ba45163e575a75",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/hpmorig500_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/hpmorig500_epoch0499/transfer_suite.json",
+   "source_sha256": "6645c753dfc774855870f80651d21df7d155b0eed235967554b6b04efea9866b",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/hpmorig500_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/hpmorig500_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "c2501d750434203ff4cb663b93232f6cd301c8e738e6ff90437db18d5fd472be",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/hpmorig500_s1_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/hpmorig500_s1_epoch0499/summary.json",
+   "source_sha256": "3edfc7824235bb7af405ef0a260d7f3090bce3ea97615924d6e93076cad15b2b",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/hpmorig500_s1_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/hpmorig500_s1_epoch0499/transfer_suite.json",
+   "source_sha256": "fa696366df21cff0563f8beb474ca4cdb499ea644faa8c2067e1ac9568b66a9a",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/hpmorig500_s1_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/hpmorig500_s1_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "c0438608393b7633e1209aa98c56a3553238ba1f769a819043d53437afc2cfc4",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/hpmorig500_s2_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/hpmorig500_s2_epoch0499/summary.json",
+   "source_sha256": "d7894c1a5f3f8de145e33d6d98ee8ea39b680738025e0f01aa905290369da5a7",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/hpmorig500_s2_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/hpmorig500_s2_epoch0499/transfer_suite.json",
+   "source_sha256": "8149e6dc8082f62989ec290870eb1e5cd08808a73aa617c6291cee5595fa0a63",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/hpmorig500_s2_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/hpmorig500_s2_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "78bdc9c519e985bf317b1e104106ffb8cdb24a10f4d2e5ca9301b8d0082ca9f4",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_epoch0499/summary.json",
+   "source_sha256": "3144dbf681d58e989d3f2250d2c18f24556f05994315bf2eae6d962174409222",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_epoch0499/transfer_suite.json",
+   "source_sha256": "e49e7b386bf6a2a98471e7770b7b518569da6a136a3dc8404fe1772042e67f5c",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "5c505937529ca7a7a5e85ddf54d942c8f33f34108f9fa325ec481c53aebcc4ce",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_s1_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_s1_epoch0499/summary.json",
+   "source_sha256": "e7beb3804182c39ac440636fc061a16612433f878b8d0fffe6a1659f98d17f46",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_s1_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_s1_epoch0499/transfer_suite.json",
+   "source_sha256": "b1a06d53a70d4a6deb8f6b825e0edf51c332d75325d37534784cb59e37c484b2",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_s1_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_s1_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "686d8a807121ea41009fdd4eccd8e9e6e4fe02ea8e008888865410cd52cb7e3f",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_s2_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_s2_epoch0499/summary.json",
+   "source_sha256": "5bedf861bdfb8cbc10f4815ec357a74e8ecf791a5c67f6289f292471ebbb0480",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_s2_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_s2_epoch0499/transfer_suite.json",
+   "source_sha256": "61b86b024fea467f0b10f2e8ed5f8d6e54141efb06f7ebb76e7be635d2fd904c",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_s2_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_s2_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "ade1527315ed1a1c01d6bed7369ed5e6d43a58ebcaa8651345fcd1a21ffea4a9",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/blockorig500_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/blockorig500_epoch0499/summary.json",
+   "source_sha256": "7b0fd60b66052d1cf57c8c5ee179fd65d5e73f8e7193534281730ed574ed4035",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/blockorig500_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/blockorig500_epoch0499/transfer_suite.json",
+   "source_sha256": "ae3d19402df2f4704f203c2fb770188a5a6398067da10c754b2b9f638ddc596c",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/blockorig500_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/blockorig500_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "bca933681b7970eaad7ed55c51de34436282459995f325b042416dfa8a590154",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segment_randomorig500_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segment_randomorig500_epoch0499/summary.json",
+   "source_sha256": "beb73b60ea2f49226428b5cb31d4d5fd4fb1711a3784d809a35952464e74f194",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segment_randomorig500_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segment_randomorig500_epoch0499/transfer_suite.json",
+   "source_sha256": "988bdd2d97b72e98e135c7684aa53308d4a5c7ae545f50e87a4acf690e58f323",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segment_randomorig500_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segment_randomorig500_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "ecc22370d76f1a673a5986f2f84b4a6e5a522239465653ef559bc59ab7c06255",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_lam1_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_lam1_epoch0499/summary.json",
+   "source_sha256": "5d785c68d5b9d26ca2170d28fa5ce80b4f5e588abad6b048a6ebea5af5e4a7f9",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_lam1_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_lam1_epoch0499/transfer_suite.json",
+   "source_sha256": "de7ec24ffa5de54630d0de4afec96f1646237e947c43f5422d9bcc1126009373",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_lam1_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_lam1_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "87afa73f483e51597ef4702f199a4f12012b7c4a710646f6121dde4930c28de5",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_slic_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_slic_epoch0499/summary.json",
+   "source_sha256": "ba85d576b524c0fb377b0d328c60d793225f349ab1bf2d415088a17d7a16bc49",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_slic_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_slic_epoch0499/transfer_suite.json",
+   "source_sha256": "a6092aedb2f1d1e869df488dfd24589899e5644a5b8e6816b0f7d123c27c9dd2",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_slic_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_slic_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "fd044b3df11ca4f0217bbbdab9d48c1cb9f27adeea86a9ff325eda6b485e9706",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_lam0_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_lam0_epoch0499/summary.json",
+   "source_sha256": "e7d657f85bfd778d11909b059882e4070433332847aa4412b4bd36e807ec56c3",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_lam0_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_lam0_epoch0499/transfer_suite.json",
+   "source_sha256": "f47f6529af5fcf553a53fbc30e049438ee2f24f92ffc91db92540a2e13e2a291",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_lam0_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_lam0_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "5b53cd64ca1d67e8d38bdf3b1a8f591579c31abe51a0588b6f42e218b153503d",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_lam0_s1_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_lam0_s1_epoch0499/summary.json",
+   "source_sha256": "48e3ae7e6417b14c16b86d3a3590b982071d690f7ea5ca021a62e5063ce03355",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_lam0_s1_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_lam0_s1_epoch0499/transfer_suite.json",
+   "source_sha256": "a1ebd6bab69ba3e964612642b028ff25b6f226a10336b87d249da2d6b11bb576",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_lam0_s1_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_lam0_s1_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "ca0484d66fa2360a33e95fe789ed3f803688194fdb5a15b847c566c817eca3a4",
+   "edited": false
+  },
+  "results/stl10_epoch500/evals/segpoolorig500_lam0_s2_epoch0499/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/evals/segpoolorig500_lam0_s2_epoch0499/summary.json",
+   "source_sha256": "5a9d46b2b709f6bfd5f4f3cdf3927b39088236dbb5d0750f374f204511047919",
+   "edited": false
+  },
+  "results/stl10_epoch500/transfer/segpoolorig500_lam0_s2_epoch0499/transfer_suite.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/transfer/segpoolorig500_lam0_s2_epoch0499/transfer_suite.json",
+   "source_sha256": "1c486efe446783396d1a56abf5edad671fa6217c4b37bc053c3bee2d1d05ab3a",
+   "edited": false
+  },
+  "results/stl10_epoch500/finetune/segpoolorig500_lam0_s2_epoch0499_cifar100_seed0/summary.json": {
+   "source": "/scratch/tkg5kq/unimask_runs/segpool_pretrain/finetune/segpoolorig500_lam0_s2_epoch0499_cifar100_seed0/summary.json",
+   "source_sha256": "28a80cbc9c326ef535c53db17287923de0de813ae757935a617935e55a5c6e73",
+   "edited": false
+  },
+  "scripts/make_paper_tables.py": {
+   "source": "/sfs/gpfs/tardis/home/tkg5kq/workdir/learnable_masks/paper/6b0ecba4972b823f21f2b7e1/make_tables_hpmcode.py",
+   "source_sha256": "295c6ea8179ce1d82d0c956659ee27c37549d4e2b753403f7e1ed7b0e5ce11e0",
+   "edited": true
+  }
+ }
+}

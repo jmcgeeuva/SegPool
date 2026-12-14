@@ -55,3 +55,19 @@ git clone https://github.com/Haochen-Wang409/HPM    hpm     && git -C hpm     ch
 git clone https://github.com/ucasligang/SemMAE      semmae  && git -C semmae  checkout 95b39ff
 git clone https://github.com/ristea/cl-mae          cl-mae  && git -C cl-mae  checkout 2a72773
 ```
+
+The HPM clone carries our changes (SegPool, shape controls, evaluation fixes). They are saved as patches on
+upstream `c15ae90`; from `baselines/`:
+
+```bash
+git -C hpm checkout -b segpool-tip && git -C hpm am ../patches/hpm/*.patch
+```
+
+After changing the clone, commit there and re-export from the repo root:
+`git -C baselines/hpm format-patch --zero-commit -o "$PWD/baselines/patches/hpm" c15ae90..HEAD`.
+
+ADE20K uses an unmodified mmsegmentation; the converter and config in `seg/` are ours:
+
+```bash
+git clone https://github.com/open-mmlab/mmsegmentation seg/mmsegmentation && git -C seg/mmsegmentation checkout v0.30.0
+```

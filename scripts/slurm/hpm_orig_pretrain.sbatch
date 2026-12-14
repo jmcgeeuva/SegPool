@@ -75,6 +75,11 @@ RESOURCES=()
 # ImageNet loading needs ~12 CPUs per GPU (2026-11-26 smoke: 6 per GPU left each step
 # up to half waiting on data, ~49 img/s/GPU). Only a40 / a100 nodes have that share.
 [[ -n "${CONSTRAINT:-}" ]] && RESOURCES+=(--constraint="${CONSTRAINT}")
+# NICE lowers this run below the user's other jobs (2026-12-05: TIP-extension runs are
+# lowest priority). AFTER=<jobid> holds every link until that job ends (serial lanes).
+[[ -n "${NICE:-}" ]] && RESOURCES+=(--nice="${NICE}")
+DEP=singleton
+[[ -n "${AFTER:-}" ]] && DEP="singleton,afterany:${AFTER}"
 MODEL=mae_vit_base_patch16_dec512d8b
 PY="/scratch/${USER}/.conda/envs/hpm_orig/bin/python"
 
@@ -94,7 +99,7 @@ if [[ "${HPM_ORIG_LINK:-0}" != 1 ]]; then
   echo "run   ${OUT_DIR}"
   for (( i = 1; i <= LINKS; i++ )); do
     id=$(cd "${REPO_ROOT}" && sbatch --parsable -J "${JOBNAME}" "${RESOURCES[@]}" \
-         --dependency=singleton --export=ALL,HPM_ORIG_LINK=1 "${SCRIPT}") || exit 1
+         --dependency="${DEP}" --export=ALL,HPM_ORIG_LINK=1 "${SCRIPT}") || exit 1
     # A --constraint makes the submit plugin reroute the job to the per-type partitions
     # (gpu-a40, gpu-a6000, ...), whose queues are far slower; on 2026-11-27 every link sat
     # ~12 h there, then started within minutes once moved back. The constraint is kept.

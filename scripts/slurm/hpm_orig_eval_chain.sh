@@ -41,4 +41,8 @@ for ds in ${FT_SETS}; do
 done
 # GPU jobs get rerouted to the slow per-type partitions by the submit plugin; move them back.
 for j in ${probe} ${tr} ${ft}; do scontrol update JobId="${j}" Partition=gpu 2>/dev/null || true; done
+# NICE=<n> ranks the whole chain below the user's other jobs (TIP-extension runs, 2026-12-05).
+if [[ -n "${NICE:-}" ]]; then
+  for j in ${conv} ${probe} ${tr} ${ft}; do scontrol update JobId="${j}" Nice="${NICE}" || true; done
+fi
 echo "${TAG}: convert ${conv}  probe ${probe}  transfer ${tr}  finetune${ft}"

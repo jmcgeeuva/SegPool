@@ -1,5 +1,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
+# Modified from HPM (https://github.com/Haochen-Wang409/HPM, commit c15ae90) by the SegPool authors, 2026.
+# Changes are marked [segpool], [control] or [fix].
 # --------------------------------------------------------
 # References:
 # DeiT: https://github.com/facebookresearch/deit
@@ -50,8 +52,8 @@ def train_one_epoch(model: torch.nn.Module,
 
     control = None
     if getattr(args, 'mask_source', 'random') != 'random':  # [control]
-        from controls_hpm import ControlMasks
-        control = ControlMasks(args.mask_source, args.token_size, args.mask_ratio, args.epochs)
+        from segpool.controls import ControlMasks
+        control = ControlMasks(args.mask_source, args.token_size, args.mask_ratio)
 
     for data_iter_step, (batch, extra) in enumerate(metric_logger.log_every(data_loader, print_freq, header)):
         segpool = getattr(args, 'segpool_shrinkage', None) is not None  # [segpool] extra = region ids
@@ -66,7 +68,7 @@ def train_one_epoch(model: torch.nn.Module,
         bool_masked_pos = bool_masked_pos.to(device, non_blocking=True).flatten(1).to(torch.bool)   # (N, L)
         visible_mask = torch.zeros_like(bool_masked_pos).to(device, non_blocking=True).to(torch.bool)
         if control is not None:  # [control] replace the random mask, same budget
-            bool_masked_pos = control(samples.shape[0], device, epoch,
+            bool_masked_pos = control(samples.shape[0], device,
                                       labels=extra if control.source == 'segment_random' else None)
 
         with torch.cuda.amp.autocast():
@@ -112,7 +114,7 @@ def train_one_epoch(model: torch.nn.Module,
                 loss_target = loss_outs['matrix']
 
                 if segpool:  # [segpool]
-                    from segpool_hpm import segpool_learning_loss
+                    from segpool.loss import segpool_learning_loss
                     loss_learn = segpool_learning_loss(
                         outs['loss_pred'], bool_masked_pos, loss_target.detach(),
                         extra.to(device, non_blocking=True), args.segpool_shrinkage)

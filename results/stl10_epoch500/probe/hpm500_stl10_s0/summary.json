@@ -1,0 +1,11 @@
+{
+ "cifar10/linear_probe/top1": 0.8156999945640564,
+ "cifar10/linear_probe/best_top1": 0.8165000081062317,
+ "cifar10/knn20/top1": 0.6587,
+ "cifar100/linear_probe/top1": 0.5704999566078186,
+ "cifar100/linear_probe/best_top1": 0.5710999965667725,
+ "cifar100/knn20/top1": 0.3462,
+ "flowers102/linear_probe/top1": 0.6586436629295349,
+ "flowers102/linear_probe/best_top1": 0.6589689254760742,
+ "flowers102/knn20/top1": 0.450642380874939
+}

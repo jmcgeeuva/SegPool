@@ -1,22 +1,16 @@
-"""Training dynamics, stage 1: per-checkpoint maps for the ORIGINAL-HPM-code runs.
+"""Training dynamics, step 1: loss, predictor and mask maps at epochs 100, 200, ..., 500.
 
-Question (poster feedback): with an easy-to-hard schedule, how does the loss profile change over training?
-Does it smooth out? Does the model learn some areas and not others? What does the predictor pick at each stage?
+    python scripts/analysis/dump_dynamics.py --out $SEGPOOL_RUNS/analysis/dynamics.npz
 
-For each arm (mae, hpm, segpool) and each saved checkpoint (epochs 99, 199, 299, 399, 499), on the same 256 fixed
-STL-10 images and crops as scripts/analysis/render_hpm_orig.py / dump_predictor_maps.py:
+Runs in the pre-training environment on one GPU. For the seed-0 MAE, HPM and SegPool checkpoints, on
+256 fixed STL-10 images:
 
-  <arm>_e<E>_loss   (N, 196) per-patch MSE, averaged over K=4 COMMON random masks (75%, seeded per image, identical
-                    for every arm and epoch). A shared mask makes the loss maps comparable: they measure what the
-                    model can reconstruct, not which patches its own policy chose. A patch masked in none of the K
-                    masks is NaN (P = 0.25^4 ~ 0.4%).
-  <arm>_e<E>_score  (N, 196) the mask predictor's output (EMA teacher, full image)            [hpm, segpool]
-  <arm>_e<E>_mask   (N, 196) bool, the arm's own mask at that epoch, curriculum applied
-                    (HPM code: predicted-hard fraction alpha = (epoch+1)/500 * 0.5 of the 147 masked patches)
-  <arm>_e<E>_recon  (16, 3, 224, 224) reconstruction under common mask 0, first 16 images (visible = input)
-plus images, labels (SAM 2 regions) and common_masks (K, N, 196).
-
-Run with the hpm_orig env on an Ampere GPU (torch 1.13 / cu117): sbatch scripts/slurm/dynamics.sbatch
+  <arm>_e<E>_loss   (N, 196) per-patch MSE, averaged over 4 random masks (75%) shared by every arm and
+                    epoch, so the maps measure the model and not its own mask. NaN where no mask hit.
+  <arm>_e<E>_score  (N, 196) output of the mask predictor (EMA teacher, full image)    [hpm, segpool]
+  <arm>_e<E>_mask   (N, 196) the arm's own mask at that epoch, curriculum applied
+  <arm>_e<E>_recon  (16, 3, 224, 224) reconstruction of the first 16 images
+plus images, labels (SAM 2 regions) and common_masks (4, N, 196).
 """
 from __future__ import annotations
 
@@ -28,7 +22,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import render_hpm_orig as R  # noqa: E402
+import checkpoints as R  # noqa: E402
 
 ARMS = ("mae", "hpm", "segpool")
 EPOCHS = (99, 199, 299, 399, 499)
@@ -55,8 +49,7 @@ def patch_loss(model, x, mask):
 
 @torch.no_grad()
 def run(arm, epoch, images, fallback, cm, dev, bs):
-    path = R.run_dir(arm) / f"{R.MODEL}_{arm}_stl10_ep500_{epoch:04d}.pth"
-    model, ema, ep = R.load(arm, path)
+    model, ema, ep = R.load(arm, R.checkpoint(arm, epoch))
     assert ep == epoch, (arm, epoch, ep)
     model = model.to(dev); ema = ema.to(dev) if ema is not None else None
     res = {"loss": [], "score": [], "mask": [], "recon": []}
@@ -87,7 +80,7 @@ def run(arm, epoch, images, fallback, cm, dev, bs):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--n", type=int, default=256)
     ap.add_argument("--bs", type=int, default=32)
     ap.add_argument("--out", type=Path, required=True)

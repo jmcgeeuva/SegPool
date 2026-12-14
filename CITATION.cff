@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+title: "SegPool: code for Beyond Random: Learned Image Masking Policies"
+message: "If you use this code, please cite the paper."
+type: software
+license: MIT
+repository-code: "https://github.com/jmcgeeuva/SegPool"
+authors:
+  - family-names: McGee
+    given-names: Jonathan
+    affiliation: "University of Virginia"
+  - family-names: Acton
+    given-names: "Scott T."
+    affiliation: "University of Virginia"
+preferred-citation:
+  type: conference-paper
+  title: "Beyond Random: Learned Image Masking Policies"
+  authors:
+    - family-names: McGee
+      given-names: Jonathan
+    - family-names: Acton
+      given-names: "Scott T."
+  collection-title: "Asilomar Conference on Signals, Systems, and Computers"
+  year: 2026

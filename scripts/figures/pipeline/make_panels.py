@@ -1,19 +1,8 @@
-"""Image panels for the SegPool pipeline figure, from the real SegPool encoder (HPM's code, STL-10, seed 0, epoch 500).
+"""Image panels of the method figure (assets/*.png), computed from the trained SegPool model.
 
-    ~/.conda/envs/bound/bin/python scripts/figures/pipeline/make_panels.py [--row 1]
-
-Source: /scratch/$USER/unimask_runs/analysis/predictor_maps_e499.npz (scripts/analysis/dump_predictor_maps.py), the same
-dump as the paper's qualitative figure (row 0 = the kudu, default). Writes scripts/figures/pipeline/assets/:
-  image.png         input crop
-  score.png         SegPool predictor score s (EMA, full image), magma overlay as in Fig. 1
-  masked.png        SegPool's own mask (147/196 patches) on the image
-  sam2.png          SAM 2 regions of the crop
-  target.png        pooled loss profile T = pooled_loss_ground_truth(loss, regions, mask, lambda = 0.5); grey = no target
-  loss_masked.png   the per-patch reconstruction loss on the masked patches (grey = visible), same colour scale
-T is computed with the training code's own function (segpool_target.py).
+    python scripts/figures/pipeline/make_panels.py --maps $SEGPOOL_RUNS/analysis/predictor_maps_e499.npz
 """
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -26,14 +15,15 @@ import torch  # noqa: E402
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO))
-from segpool_target import pooled_loss_ground_truth  # noqa: E402
+from segpool.target import pooled_loss_ground_truth  # noqa: E402
 
-ap = argparse.ArgumentParser()
-ap.add_argument("--row", type=int, default=0)   # 0 = the kudu (first image of Fig. 1); was 1 (poodle)
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("--maps", type=Path, required=True, help="predictor_maps_e499.npz")
+ap.add_argument("--row", type=int, default=0, help="image index; 0 = first image of the qualitative figure")
 ap.add_argument("--shrinkage", type=float, default=0.5)
 args = ap.parse_args()
 
-z = np.load(Path(f"/scratch/{os.environ.get('USER', 'tkg5kq')}/unimask_runs/analysis/predictor_maps_e499.npz"))
+z = np.load(args.maps)
 i = args.row
 mean, std = np.array([0.485, 0.456, 0.406])[:, None, None], np.array([0.229, 0.224, 0.225])[:, None, None]
 img = np.clip(z["images"][i].astype(np.float32) * std + mean, 0, 1).transpose(1, 2, 0)
@@ -56,7 +46,7 @@ def save(arr, name):
 
 
 def grid(a):
-    """Thin white patch grid, as in the poster panels."""
+    """Thin white patch grid."""
     a = a.copy()
     a[::16, :, :] = a[::16, :, :] * 0.6 + 0.4
     a[:, ::16, :] = a[:, ::16, :] * 0.6 + 0.4
@@ -64,7 +54,7 @@ def grid(a):
 
 
 save(grid(img), "image")
-# predictor score s (SegPool, EMA full-image scores), overlaid like Fig. 1 (make_figures.qualitative)
+# predictor score s (SegPool, EMA full-image scores), overlaid like Fig. 1
 score = z["segpool_score"][i].reshape(14, 14)
 sn = (score - score.min()) / (score.max() - score.min() + 1e-9)
 heat_s = plt.get_cmap("magma")(np.kron(sn, np.ones((16, 16))))[..., :3]

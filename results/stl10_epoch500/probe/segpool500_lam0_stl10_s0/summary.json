@@ -1,0 +1,16 @@
+{
+ "cifar10/linear_probe/top1": 0.8215000033378601,
+ "cifar10/linear_probe/best_top1": 0.8220999836921692,
+ "cifar10/knn20/top1": 0.6868,
+ "cifar100/linear_probe/top1": 0.5881999731063843,
+ "cifar100/linear_probe/best_top1": 0.5889999866485596,
+ "cifar100/knn20/top1": 0.3949,
+ "flowers102/linear_probe/top1": 0.704016923904419,
+ "flowers102/linear_probe/best_top1": 0.704016923904419,
+ "flowers102/knn20/top1": 0.4701577492275167,
+ "recon/psnr_masked": 15.686467498540878,
+ "recon/psnr_leak_floor": 18.098976254463196,
+ "recon/psnr_gain_over_leak": -2.4125087559223175,
+ "recon/ssim": 0.1957018068060279,
+ "recon/mse_masked": 0.030522119894158095
+}

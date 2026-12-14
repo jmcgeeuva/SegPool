@@ -1,18 +1,11 @@
 #!/bin/bash
-# Build the SegPool pipeline figure and copy it into the Overleaf paper.
-#   bash scripts/figures/pipeline/render.sh
-# pptx (editable) -> pdf (LibreOffice in an Apptainer container; the cluster's own LibreOffice
-# has no Impress) -> png at 300 dpi -> paper/<overleaf id>/fig/pipeline.{png,pdf}
-# Container: apptainer pull /scratch/$USER/containers/libreoffice.sif docker://linuxserver/libreoffice:latest
+# Build the method figure: panels -> editable slide -> PDF -> PNG, all in this folder.
+#   bash scripts/figures/pipeline/render.sh [predictor_maps_e499.npz]
+# Needs node (run `npm install` in this folder once), LibreOffice with Impress, and pdftoppm.
+# Without an argument it uses the panels already in assets/.
 set -euo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
-PAPER="$(cd "$D/../../../paper" && pwd)"
-SIF="/scratch/${USER}/containers/libreoffice.sif"
-~/.conda/envs/bound/bin/python "$D/make_panels.py" >/dev/null   # panels from the real SegPool model (make_crops.py = old poster crops)
+[[ $# -gt 0 ]] && python "$D/make_panels.py" --maps "$1"
 node "$D/build_pipeline.js"
-module load apptainer 2>/dev/null || true
-apptainer exec "$SIF" soffice --headless --convert-to pdf --outdir "$D" "$D/segpool_pipeline.pptx"
+${SOFFICE:-soffice} --headless --convert-to pdf --outdir "$D" "$D/segpool_pipeline.pptx"
 pdftoppm -r 300 -png -singlefile "$D/segpool_pipeline.pdf" "$D/segpool_pipeline"
-cp "$D/segpool_pipeline.png" "$PAPER/fig/pipeline.png"
-cp "$D/segpool_pipeline.pdf" "$PAPER/fig/pipeline.pdf"
-echo "copied to $PAPER/fig/pipeline.{png,pdf}"

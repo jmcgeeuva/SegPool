@@ -129,15 +129,16 @@ dmypy.json
 .pyre/
 
 # SegPool
-# Overleaf copy of the paper: local only
 /paper/
-/runs
+/paths.local.sh
+/storage/
+/runs/
+/tables/
+/figures/
 /logs/*
 !/logs/.gitkeep
-/wandb/
-/outputs/
 *.pt
 *.pth
 *.ckpt
 node_modules/
-/scripts/evaluation/ade20k/mmsegmentation/
+/scripts/figures/pipeline/package-lock.json

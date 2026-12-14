@@ -1,22 +1,17 @@
-"""Stage 1 of the poster-feedback analysis (see scripts/analysis/saliency_compare.py for stage 2).
+"""Predictor, mask and reconstruction maps at one epoch, for the qualitative figure and Grad-CAM/DINOv2 agreement.
 
-For the ORIGINAL-HPM-code runs (MAE, HPM, SegPool; STL-10, epoch 499 by default), on the same fixed
-images and crops as scripts/analysis/render_hpm_orig.py, save per image:
+    python scripts/analysis/dump_predictor_maps.py --out $SEGPOOL_RUNS/analysis/predictor_maps_e499.npz
 
-  images      (N, 3, 224, 224) float16, ImageNet-normalised, exactly what the models saw
-  labels      (N, 224, 224) int32 SAM 2 region ids (same crop and flip)
-  <arm>_score (N, 196)  the mask predictor's output: the EMA teacher's loss_pred on the FULL image,
-                        i.e. the score HPM/SegPool rank to pick the hard part of the mask (hpm, segpool only)
-  <arm>_mask  (N, 196)  bool, the mask the arm would use at that epoch (curriculum applied; MAE = random)
-  <arm>_loss  (N, 196)  per-patch MSE under that mask (0 on visible patches)
-  <arm>_recon (N, 3, 224, 224) float16, reconstruction: visible patches = input, masked = decoder output
-  <arm>_clscos (N, 196) cosine similarity between the encoder's final CLS token and each patch token,
-                        full image visible (the "CLS vs patches" map, on our own encoders)
-  <arm>_gapcos (N, 196) the same with the mean patch token in place of CLS (MAE puts no loss on CLS)
+Runs in the pre-training environment; a CPU is enough. For the seed-0 MAE, HPM and SegPool
+checkpoints, on 256 fixed STL-10 crops:
 
-Run with the hpm_orig env (torch 1.13 / timm 0.3.2); CPU is enough for a few hundred images:
-    PY=/scratch/$USER/.conda/envs/hpm_orig/bin/python
-    $PY scripts/analysis/dump_predictor_maps.py --n 256 --out /scratch/$USER/unimask_runs/analysis/predictor_maps.npz
+  images        (N, 3, 224, 224) normalized input          labels  (N, 224, 224) SAM 2 region ids
+  <arm>_score   (N, 196) output of the mask predictor: the EMA teacher on the full image [hpm, segpool]
+  <arm>_mask    (N, 196) the mask the arm would use at that epoch (MAE: random)
+  <arm>_loss    (N, 196) per-patch MSE under that mask (0 on visible patches)
+  <arm>_recon   (N, 3, 224, 224) visible patches = input, masked = decoder output
+  <arm>_clscos  (N, 196) cosine similarity of the encoder's [CLS] token and each patch token
+  <arm>_gapcos  (N, 196) the same with the mean patch token
 """
 from __future__ import annotations
 
@@ -29,13 +24,9 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import render_hpm_orig as R  # noqa: E402  (also puts the repo root on sys.path)
+import checkpoints as R  # noqa: E402
 
 ARMS = ("mae", "hpm", "segpool")
-
-
-def checkpoint(arm: str, epoch: int) -> Path:
-    return R.run_dir(arm) / f"{R.MODEL}_{arm}_stl10_ep500_{epoch:04d}.pth"
 
 
 @torch.no_grad()
@@ -69,7 +60,7 @@ def run_arm(arm, path, images, fallback, total, bs):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--n", type=int, default=256)
     ap.add_argument("--epoch", type=int, default=499)
     ap.add_argument("--bs", type=int, default=32)
@@ -77,10 +68,10 @@ def main():
     a = ap.parse_args()
     dataset = R.fixed_dataset()
     stride = len(dataset) // a.n
-    images, fallback, labels = R.fixed_batch(dataset, [k * stride for k in range(a.n)])  # same images as render_hpm_orig
+    images, fallback, labels = R.fixed_batch(dataset, [k * stride for k in range(a.n)])
     res = {"images": images.half().numpy(), "labels": labels.int().numpy()}
     for arm in ARMS:
-        r, ep = run_arm(arm, checkpoint(arm, a.epoch), images, fallback, 500, a.bs)
+        r, ep = run_arm(arm, R.checkpoint(arm, a.epoch), images, fallback, 500, a.bs)
         res.update({f"{arm}_{k}": v for k, v in r.items()}); res[f"{arm}_epoch"] = ep
     a.out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(a.out, **res)

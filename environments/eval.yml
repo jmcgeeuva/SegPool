@@ -1,0 +1,26 @@
+# Evaluation + SAM 2 environment (tools/, scripts/): the versions the paper's evaluations used.
+#   conda env create -f environments/eval.yml
+# environments/eval.lock.txt is the full `pip list` of the original environment, for reference.
+name: segpool-eval
+channels: [pytorch, nvidia, conda-forge]
+dependencies:
+  - python=3.12
+  - pytorch=2.5.1
+  - pytorch-cuda=12.4
+  - torchvision=0.20.1
+  # Pillow linked against IJG libjpeg 9e, as in the paper's environment. The pip wheel bundles
+  # libjpeg-turbo, which decodes JPEGs (Flowers-102) slightly differently.
+  - anaconda::pillow=11.3.0=py312hb1c3d2d_0
+  - anaconda::jpeg=9e=h5eee18b_3
+  - pip
+  - pip:
+      - timm==1.0.19
+      - numpy==2.0.1
+      - scipy==1.16.1
+      - scikit-learn==1.7.1
+      - pandas==2.3.1
+      - matplotlib==3.10.5
+      - ultralytics==8.4.146            # SAM 2.1
+      - opencv-contrib-python==4.13.0.92 # SLIC superpixels
+      - transformers==4.49.0             # DINOv2, for the analysis scripts only
+      - tabulate==0.10.0

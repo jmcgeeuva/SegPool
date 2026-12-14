@@ -1,8 +1,8 @@
-// SegPool pipeline figure as an editable PowerPoint slide (layout from the authors' sketch, 2026-12-01).
+// SegPool method figure as an editable PowerPoint slide.
 //   node scripts/figures/pipeline/build_pipeline.js   -> scripts/figures/pipeline/segpool_pipeline.pptx
 // Panels in assets/ are made by make_panels.py.
-// Coordinates are in the sketch's pixels (1305 x 463) and scaled to inches by P().
-// 2026-12-01: bottom row reordered to match the code (engine_pretrain.py / segpool_hpm.py):
+// Coordinates are in pixels (1305 x 463) and scaled to inches by P().
+// Bottom row, as in engine_pretrain.py and segpool/:
 //   per-patch loss l (masked only) -> SegPool pooling over SAM 2 regions -> target T -> L_rank(s, T) -> predictor.
 const path = require("path");
 const pptxgen = require("pptxgenjs")  // npm install in this folder;

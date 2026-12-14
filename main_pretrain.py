@@ -1,5 +1,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
+# Modified from HPM (https://github.com/Haochen-Wang409/HPM, commit c15ae90) by the SegPool authors, 2026.
+# Changes are marked [segpool], [control] or [fix].
 # --------------------------------------------------------
 # References:
 # DeiT: https://github.com/facebookresearch/deit
@@ -41,7 +43,7 @@ import models_mae_learn_feature_loss
 
 
 def get_args_parser():
-    parser = argparse.ArgumentParser('Hard Patches Mining for Masked Image Modeling', add_help=False)
+    parser = argparse.ArgumentParser('Hard Patches Mining for Masked Image Modeling', add_help=True)  # [fix] was False
     parser.add_argument('--batch_size', default=64, type=int,
                         help='Batch size per GPU (effective batch size is batch_size * accum_iter * # gpus')
     parser.add_argument('--epochs', default=400, type=int)
@@ -81,13 +83,13 @@ def get_args_parser():
     parser.add_argument('--learn_feature_loss', default='none', type=str,
                         help='Use MSE loss for features as target.')
     parser.add_argument('--relative', action='store_true', help='Use relative learning loss or not.')
-    # [segpool] HPM with the loss predictor's target pooled over SAM2 segments; see segpool_hpm.py
+    # [segpool] HPM with the loss predictor's target pooled over SAM 2 regions; see segpool/
     parser.add_argument('--segpool_shrinkage', type=float, default=None,
-                        help='enable segpool; 1 = segment-flat target, 0 = own loss for masked patches')
-    parser.add_argument('--seg_cache', default='auto', type=str, help='SAM2 label-map cache (segpool)')
+                        help='enable SegPool and set lambda: 1 = region mean, 0 = own loss for masked patches')
+    parser.add_argument('--seg_cache', default='auto', type=str, help='region-map cache (SegPool): auto or a directory')
     parser.add_argument('--seg_dataset', default='stl10', type=str,
-                        help='[segpool] dataset whose cache --seg_cache auto resolves to (stl10, imagenet1k)')
-    # [control] plain MAE with a non-learned mask of the same budget; see controls_hpm.py
+                        help='[segpool] dataset whose cache --seg_cache auto resolves to')
+    # [control] plain MAE with a non-learned mask of the same budget; see segpool/controls.py
     parser.add_argument('--mask_source', default='random', choices=('random', 'block', 'segment_random'),
                         help='block / segment_random replace the random mask (needs --no_learning_loss)')
     parser.set_defaults(relative=True)
@@ -161,14 +163,14 @@ def main(args):
                                     ann_file=os.path.join(args.data_path, 'train.txt'))
     if args.segpool_shrinkage is not None:  # [segpool]
         assert args.learning_loss and args.relative, 'segpool changes the target of the relative HPM loss'
-        from segpool_hpm import SegpoolImageList
+        from segpool.dataset import SegpoolImageList
         dataset_train.transform = None
         dataset_train = SegpoolImageList(dataset_train, args.seg_cache, args)
     if args.mask_source != 'random':  # [control]
         assert not args.learning_loss and args.segpool_shrinkage is None, \
             '--mask_source is a control for plain MAE: pass --no_learning_loss'
         if args.mask_source == 'segment_random':
-            from segpool_hpm import SegpoolImageList
+            from segpool.dataset import SegpoolImageList
             dataset_train.transform = None
             dataset_train = SegpoolImageList(dataset_train, args.seg_cache, args)
     print(dataset_train)

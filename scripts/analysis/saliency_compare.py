@@ -1,25 +1,22 @@
-"""Stage 2 of the poster-feedback analysis: does the mask predictor look where a classifier or a strong
-self-supervised model looks?
+"""Does the mask predictor look where a classifier (Grad-CAM) or DINOv2 looks?
 
-Input: the .npz from scripts/analysis/dump_predictor_maps.py (stage 1, hpm_orig env).
-Run with the `bound` env (torch 2.5, transformers >= 4.56):
-    ~/.conda/envs/bound/bin/python scripts/analysis/saliency_compare.py \
-        --maps /scratch/$USER/unimask_runs/analysis/predictor_maps_e499.npz --dino dinov3   # or dinov2
+    python scripts/analysis/saliency_compare.py --maps $SEGPOOL_RUNS/analysis/predictor_maps_e499.npz
+
+Runs in the evaluation environment on the output of dump_predictor_maps.py. The paper uses --dino dinov2.
 
 Reference maps, all brought to the 14x14 patch grid of the masked autoencoders:
   gradcam    Grad-CAM (Selvaraju et al. 2017) of an ImageNet-supervised ResNet-50 (torchvision
              IMAGENET1K_V2), layer4, for its top-1 class: where class evidence is.
   dino_cls   cosine similarity between the final CLS token and each patch token of a DINO model
              (dinov3 = facebook/dinov3-vitb16-pretrain-lvd1689m, gated on Hugging Face;
-             dinov2 = facebook/dinov2-with-registers-base as a stand-in). Patch tokens only, registers
+             dinov2 = facebook/dinov2-with-registers-base). Patch tokens only, registers
              dropped; the DINOv2 16x16 grid is area-resampled to 14x14.
   center     negative distance from the image centre: a content-free control. STL-10 objects are
              mostly centred, so any map that just prefers the middle scores well against both references.
 
-Compared maps: the HPM and SegPool predictor outputs (EMA teacher, full image), the per-patch loss is NOT
-used (it exists only on masked patches). Also the CLS-patch cosine of our own encoders (MAE, HPM, SegPool),
-for the reviewer suggestion "cosine similarity of CLS to the patches". Caveat: MAE-style pre-training puts no
-loss on the CLS token, so "GAP-cos" (cosine of the mean patch token to each patch) is reported alongside.
+Compared maps: the HPM and SegPool predictor outputs (EMA teacher, full image), and the CLS-patch cosine of
+the MAE, HPM and SegPool encoders. MAE-style pre-training puts no loss on the CLS token, so "GAP-cos"
+(cosine of the mean patch token to each patch) is reported alongside.
 
 Metrics per image, then mean and 95% bootstrap CI over images (1000 resamples, fixed seed):
   spearman   rank correlation over the 196 patches
@@ -154,9 +151,9 @@ def figure(z, ref, rows, path, dino_name):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--maps", type=Path, required=True)
-    ap.add_argument("--dino", choices=list(DINO), default="dinov3")
+    ap.add_argument("--dino", choices=list(DINO), default="dinov2")
     ap.add_argument("--rows", type=int, nargs="+", default=[0, 1, 2, 4, 6, 7])
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -192,7 +189,7 @@ def main():
     pd.DataFrame({f"{m}|{r}|{s}": v[i] for (m, r), v in per.items() for i, s in enumerate(("rho", "iou", "prho"))}).to_csv(
         out / "saliency_per_image.csv", index_label="image")
     md = [f"# Predictor and CLS maps vs Grad-CAM and {a.dino} CLS-patch similarity\n",
-          f"{n} fixed STL-10 images (scripts/analysis/dump_predictor_maps.py), original-HPM-code checkpoints at epoch "
+          f"{n} fixed STL-10 images (scripts/analysis/dump_predictor_maps.py), seed-0 encoders at epoch "
           f"{int(z['segpool_epoch'])}. Mean over images with 95% bootstrap CI. Top-25% IoU chance level ~0.143.\n",
           pd.DataFrame(rows).to_markdown(index=False), "\n## Paired differences (same images)\n",
           pd.DataFrame(paired).to_markdown(index=False)]

@@ -1,7 +1,8 @@
 """Training dynamics, stage 2: how the loss profile, the predictor and the mask change over training.
 
-Input: the .npz from scripts/analysis/dump_dynamics.py. Run with the `bound` env:
-    ~/.conda/envs/bound/bin/python scripts/analysis/dynamics_analysis.py --maps /scratch/$USER/unimask_runs/analysis/dynamics.npz
+    python scripts/analysis/dynamics_analysis.py --maps $SEGPOOL_RUNS/analysis/dynamics.npz
+
+Runs in the evaluation environment on the output of dump_dynamics.py.
 
 Patch categories (fixed per image, model-independent of the three arms):
   object      top 25% of patches by DINOv2-reg CLS-patch cosine (a strong external objectness proxy)
@@ -25,7 +26,7 @@ Mask (the arm's own, curriculum applied):
   mask on object  share of masked patches that are object patches (chance = 25%)
   hard set        the top alpha*147 patches by predictor score (alpha = (e+1)/500*0.5, the predictor-chosen part):
                   share on object, and mean 4-connected component size (1 = scattered patches, larger = blobs)
-Also the training curves (train_loss, train_loss_learn) from results/final/orig_stl10/*/pretrain/*_log.txt.
+Also the training curves (train_loss, train_loss_learn) from results/stl10_epoch500/pretrain_logs.
 
 Outputs next to --maps: dynamics_summary.md, dynamics_metrics.csv, dynamics_curves.{png,pdf},
 dynamics_examples.{png,pdf}.
@@ -33,7 +34,6 @@ dynamics_examples.{png,pdf}.
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 from pathlib import Path
 
@@ -90,13 +90,13 @@ def mean_component(sel):
 def train_curves():
     out = {}
     for arm in ARMS:
-        f = glob.glob(str(REPO / f"results/final/orig_stl10/{arm}/pretrain/*_log.txt"))[0]
+        f = REPO / "results" / "stl10_epoch500" / "pretrain_logs" / f"{arm}500_stl10_s0.txt"
         out[arm] = pd.DataFrame([json.loads(l) for l in open(f) if l.strip()])
     return out
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--maps", type=Path, required=True); a = ap.parse_args()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("--maps", type=Path, required=True); a = ap.parse_args()
     z = dict(np.load(a.maps)); epochs = [int(e) for e in z["epochs"]]
     images = torch.from_numpy(z["images"]).float(); n = len(images)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -159,7 +159,7 @@ def main():
     cols = ["arm", "epoch", "alpha", "loss", "tail p99/med", "Moran's I", "region R2", "obj loss", "bg loss", "obj/bg",
             "texture q1", "texture q4", "mask on object", "pred~loss", "pred~region loss", "pred~object", "pred stability",
             "hard on object", "hard blob size"]
-    md = ["# Training dynamics (original HPM code, STL-10, 256 fixed images)\n",
+    md = ["# Training dynamics (HPM's code, STL-10, 256 fixed images)\n",
           "Loss maps under 4 common random masks; categories from DINOv2 CLS map, pixel std and SAM 2. "
           "Chance for 'on object' = 0.25.\n", df[cols].round(4).to_markdown(index=False),
           "\n## Paired differences, mean [95% bootstrap CI over images]\n", pd.DataFrame(paired).to_markdown(index=False)]

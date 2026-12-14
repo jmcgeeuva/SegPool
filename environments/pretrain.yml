@@ -1,0 +1,18 @@
+# Pre-training environment (main_pretrain.py, segpool/): the versions the paper's runs used.
+#   conda env create -f environments/pretrain.yml && bash environments/patch_timm.sh segpool-pretrain
+# environments/pretrain.lock.txt is the full `pip list` of the original environment, for reference.
+name: segpool-pretrain
+channels: [conda-forge]
+dependencies:
+  - python=3.9
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu117
+      - torch==1.13.1+cu117
+      - torchvision==0.14.1+cu117
+      - timm==0.3.2
+      - numpy==1.23.5
+      - tensorboard==2.11.2
+      - einops==0.8.2
+      - matplotlib==3.7.5
+      - pillow==11.3.0

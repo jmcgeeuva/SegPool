@@ -166,7 +166,7 @@ def main(args):
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         pin_memory=args.pin_mem,
-        drop_last=True,
+        drop_last=False,  # [fix] drop_last=True scored only 49,152 of the 50,000 val images
     )
 
     if global_rank == 0 and args.log_dir is not None and not args.eval:
@@ -265,6 +265,16 @@ def main(args):
     print("criterion = %s" % str(criterion))
 
     # misc.load_model(args=args, model_without_ddp=model_without_ddp, optimizer=optimizer, loss_scaler=loss_scaler)
+    # [fix] resume from the checkpoint misc.save_model writes (the call above was commented out
+    # and misc.load_model does not read save_model's 'model'/'scaler' keys)
+    resume_path = os.path.join(args.output_dir, 'checkpoint.pth') if args.output_dir else ''
+    if resume_path and os.path.isfile(resume_path) and not args.eval:
+        ckpt = torch.load(resume_path, map_location='cpu')
+        model_without_ddp.load_state_dict(ckpt['model'])
+        optimizer.load_state_dict(ckpt['optimizer'])
+        loss_scaler.load_state_dict(ckpt['scaler'])
+        args.start_epoch = ckpt['epoch'] + 1
+        print("Resumed %s at epoch %d" % (resume_path, args.start_epoch))
 
     if args.eval:
         test_stats = evaluate(data_loader_val, model, device)
@@ -287,7 +297,7 @@ def main(args):
         if args.output_dir:
             misc.save_model(
                 args=args, model=model, model_without_ddp=model_without_ddp, optimizer=optimizer,
-                loss_scaler=loss_scaler, epoch=epoch)
+                loss_scaler=loss_scaler, epoch=epoch, cover=True)  # [fix] one checkpoint.pth, not 100 x 0.35 GB
 
         test_stats = evaluate(data_loader_val, model, device)
         print(f"Accuracy of the network on the {len(dataset_val)} test images: {test_stats['acc1']:.1f}%")

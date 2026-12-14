@@ -1,0 +1,28 @@
+# STL-10 pretraining on the 100k unlabeled split.
+#
+# RESOLUTION: STL-10 is natively 96x96 and is upsampled to 224 with patch 16,
+# giving the same 14x14 = 196-token grid as ImageNet-100. That keeps one model
+# and one mask-generator geometry across both pretraining datasets, so an
+# STL-10 result and an ImageNet-100 result differ in the data and nothing else.
+#
+# The cost is real and worth stating: the reconstruction target at 224 is a
+# bicubic upsample of a 96x96 image, so its high-frequency content is
+# interpolation rather than signal. That inflates PSNR relative to a native-
+# resolution run and is one more reason reconstruction fidelity is a supporting
+# metric here rather than a headline one. It is identical across arms, so it
+# cannot affect any comparison between mask sources.
+#
+# Native 96x96 with patch 8 (a 12x12 = 144-token grid) is a one-line change:
+#   model: {img_size: 96, patch_size: 8, name: vit_base_patch8_224}
+_base_: ../base.yaml
+experiment: stl10
+model:
+  img_size: 224
+  patch_size: 16
+data:
+  name: stl10
+  batch_size: 64
+  num_workers: 10
+train:
+  epochs: 200
+  warmup_epochs: 10

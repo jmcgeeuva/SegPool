@@ -127,3 +127,17 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# SegPool
+# Overleaf copy of the paper: local only
+/paper/
+/runs
+/logs/*
+!/logs/.gitkeep
+/wandb/
+/outputs/
+*.pt
+*.pth
+*.ckpt
+node_modules/
+/scripts/evaluation/ade20k/mmsegmentation/

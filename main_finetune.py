@@ -315,6 +315,8 @@ def main(args):
         print("Found checkpoint at {}".format(ckpt_path))
         misc.load_model(args=args, ckpt_path=ckpt_path, model_without_ddp=model, optimizer=optimizer,
                         loss_scaler=loss_scaler)
+        # [fix] the checkpoint stores epoch + 1 and load_model adds 1 again, skipping an epoch per resume
+        args.start_epoch -= 1
 
     if args.eval:
         test_stats = evaluate(data_loader_val, model, device)

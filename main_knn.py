@@ -20,7 +20,7 @@ assert timm.__version__ == "0.3.2"  # version check
 
 import util.misc as misc
 from util.pos_embed import interpolate_pos_embed
-from util.datasets import build_dataset
+from util.datasets import ImageListFolder
 
 import models_vit
 
@@ -105,6 +105,7 @@ def get_args_parser():
 def extract_features(model, data_loader, use_cuda=True):
     metric_logger = misc.MetricLogger(delimiter="  ")
     features = None
+    offset = 0  # [fix] running row offset: idx * len(index) misplaced a short last batch
     for idx, (samples, index) in enumerate(metric_logger.log_every(data_loader, 20)):
         samples = samples.cuda(non_blocking=True)
         index = index.cuda(non_blocking=True)
@@ -145,7 +146,8 @@ def extract_features(model, data_loader, use_cuda=True):
         #     else:
         #         features.index_copy_(0, index_all.cpu(), torch.cat(output_l).cpu())
 
-        features[idx * len(index) : (idx + 1) * len(index), :] = feats
+        features[offset : offset + len(index), :] = feats
+        offset += len(index)
 
     return features
 
@@ -227,14 +229,21 @@ def main(args):
             transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
         ])
 
-        dataset_train = build_dataset(is_train=True, args=args)
-        dataset_val = build_dataset(is_train=False, args=args)
+        # [fix] build_dataset needs fine-tuning args this parser lacks and would apply the
+        # RandAug training transform; use the eval transform defined above for both sets.
+        dataset_train = ImageListFolder(os.path.join(args.data_path, 'train'), transform=transform,
+                                        ann_file=os.path.join(args.data_path, 'train.txt'))
+        dataset_val = ImageListFolder(os.path.join(args.data_path, 'val'), transform=transform,
+                                      ann_file=os.path.join(args.data_path, 'val.txt'))
 
         if args.distributed:  # args.distributed:
             num_tasks = misc.get_world_size()
             global_rank = misc.get_rank()
+            # [fix] shuffle=False: features are stored in loader order and matched to labels in
+            # dataset order. Run with ONE process (as scripts/knn.sh): only rank 0 stores features.
+            assert num_tasks == 1, 'main_knn.py gathers no features across ranks; use 1 GPU'
             sampler_train = torch.utils.data.DistributedSampler(
-                dataset_train, num_replicas=num_tasks, rank=global_rank, shuffle=True
+                dataset_train, num_replicas=num_tasks, rank=global_rank, shuffle=False
             )
             print("Sampler_train = %s" % str(sampler_train))
             if args.dist_eval:
@@ -257,7 +266,7 @@ def main(args):
             batch_size=args.batch_size,
             num_workers=args.num_workers,
             pin_memory=args.pin_mem,
-            drop_last=True,
+            drop_last=False,  # [fix] keep every train image as a neighbour
         )
 
         data_loader_val = torch.utils.data.DataLoader(
@@ -325,8 +334,8 @@ def main(args):
             model_without_ddp = model.module
 
         # ============ extract labels ... ============
-        train_labels = torch.tensor([s for s in dataset_train.target]).long()
-        test_labels = torch.tensor([s for s in dataset_val.target]).long()
+        train_labels = torch.tensor([s[1] for s in dataset_train.samples]).long()  # [fix] no .target
+        test_labels = torch.tensor([s[1] for s in dataset_val.samples]).long()
 
         # ============ extract features ... ============
         print("Extracting features for train set...")

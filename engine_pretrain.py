@@ -48,7 +48,13 @@ def train_one_epoch(model: torch.nn.Module,
     if log_writer is not None:
         print('log_dir: {}'.format(log_writer.log_dir))
 
-    for data_iter_step, (batch, _) in enumerate(metric_logger.log_every(data_loader, print_freq, header)):
+    control = None
+    if getattr(args, 'mask_source', 'random') != 'random':  # [control]
+        from controls_hpm import ControlMasks
+        control = ControlMasks(args.mask_source, args.token_size, args.mask_ratio, args.epochs)
+
+    for data_iter_step, (batch, extra) in enumerate(metric_logger.log_every(data_loader, print_freq, header)):
+        segpool = getattr(args, 'segpool_shrinkage', None) is not None  # [segpool] extra = region ids
         it = len(data_loader) * epoch + data_iter_step
         # we use a per iteration (instead of per epoch) lr scheduler
         if data_iter_step % accum_iter == 0:
@@ -59,6 +65,9 @@ def train_one_epoch(model: torch.nn.Module,
         samples = images.to(device, non_blocking=True)
         bool_masked_pos = bool_masked_pos.to(device, non_blocking=True).flatten(1).to(torch.bool)   # (N, L)
         visible_mask = torch.zeros_like(bool_masked_pos).to(device, non_blocking=True).to(torch.bool)
+        if control is not None:  # [control] replace the random mask, same budget
+            bool_masked_pos = control(samples.shape[0], device, epoch,
+                                      labels=extra if control.source == 'segment_random' else None)
 
         with torch.cuda.amp.autocast():
             if model_ema is not None:
@@ -102,12 +111,18 @@ def train_one_epoch(model: torch.nn.Module,
             if args.learning_loss:
                 loss_target = loss_outs['matrix']
 
-                loss_learn = model.module.forward_learning_loss(
-                    outs['loss_pred'][:,  -outs['mask_num']:],
-                    bool_masked_pos,
-                    loss_target.detach(),
-                    relative=args.relative,
-                )
+                if segpool:  # [segpool]
+                    from segpool_hpm import segpool_learning_loss
+                    loss_learn = segpool_learning_loss(
+                        outs['loss_pred'], bool_masked_pos, loss_target.detach(),
+                        extra.to(device, non_blocking=True), args.segpool_shrinkage)
+                else:
+                    loss_learn = model.module.forward_learning_loss(
+                        outs['loss_pred'][:,  -outs['mask_num']:],
+                        bool_masked_pos,
+                        loss_target.detach(),
+                        relative=args.relative,
+                    )
                 loss_learn_value = loss_learn.item()
                 if not math.isfinite(loss_learn_value):
                     print("Loss learning is {}, skip".format(loss_learn_value))

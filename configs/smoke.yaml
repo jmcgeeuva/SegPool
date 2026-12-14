@@ -1,0 +1,22 @@
+# Smoke test: 1 GPU, tiny subset, 2 epochs. Confirms the loop runs end to end,
+# the mask budget holds, diagnostics accumulate, and logging writes.
+# Not a scientific configuration -- nothing here is tuned.
+_base_: pretrain/stl10.yaml
+experiment: smoke
+seed: 0
+data:
+  batch_size: 16
+  num_workers: 2
+  subset: 256                 # images, not a fraction
+train:
+  epochs: 2
+  warmup_epochs: 1
+  log_every: 4
+  checkpoint_every: 0
+diagnostics:
+  visualize_every: 1
+logging:
+  wandb: false                # nothing to look at; keeps the smoke test offline
+eval:
+  tasks: []
+  reconstruction: null

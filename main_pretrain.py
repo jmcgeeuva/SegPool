@@ -77,9 +77,19 @@ def get_args_parser():
     # HPM parameters
     parser.add_argument('--learning_loss', action='store_true', help='Learn to predict loss for each patch.')
     parser.set_defaults(learning_loss=True)
+    parser.add_argument('--no_learning_loss', action='store_false', dest='learning_loss')  # [fix] plain MAE was unreachable
     parser.add_argument('--learn_feature_loss', default='none', type=str,
                         help='Use MSE loss for features as target.')
     parser.add_argument('--relative', action='store_true', help='Use relative learning loss or not.')
+    # [segpool] HPM with the loss predictor's target pooled over SAM2 segments; see segpool_hpm.py
+    parser.add_argument('--segpool_shrinkage', type=float, default=None,
+                        help='enable segpool; 1 = segment-flat target, 0 = own loss for masked patches')
+    parser.add_argument('--seg_cache', default='auto', type=str, help='SAM2 label-map cache (segpool)')
+    parser.add_argument('--seg_dataset', default='stl10', type=str,
+                        help='[segpool] dataset whose cache --seg_cache auto resolves to (stl10, imagenet1k)')
+    # [control] plain MAE with a non-learned mask of the same budget; see controls_hpm.py
+    parser.add_argument('--mask_source', default='random', choices=('random', 'block', 'segment_random'),
+                        help='block / segment_random replace the random mask (needs --no_learning_loss)')
     parser.set_defaults(relative=True)
     parser.add_argument('--dino_path', default='none', type=str,
                         help='Pre-trained DINO for feature distillation (ViT-B/16).')
@@ -149,6 +159,18 @@ def main(args):
     # build dataset
     dataset_train = ImageListFolder(os.path.join(args.data_path, 'train'), transform=transform_train,
                                     ann_file=os.path.join(args.data_path, 'train.txt'))
+    if args.segpool_shrinkage is not None:  # [segpool]
+        assert args.learning_loss and args.relative, 'segpool changes the target of the relative HPM loss'
+        from segpool_hpm import SegpoolImageList
+        dataset_train.transform = None
+        dataset_train = SegpoolImageList(dataset_train, args.seg_cache, args)
+    if args.mask_source != 'random':  # [control]
+        assert not args.learning_loss and args.segpool_shrinkage is None, \
+            '--mask_source is a control for plain MAE: pass --no_learning_loss'
+        if args.mask_source == 'segment_random':
+            from segpool_hpm import SegpoolImageList
+            dataset_train.transform = None
+            dataset_train = SegpoolImageList(dataset_train, args.seg_cache, args)
     print(dataset_train)
     num_tasks = misc.get_world_size()
     global_rank = misc.get_rank()
@@ -231,7 +253,7 @@ def main(args):
 
     # define ema model
     model_ema = None
-    if args.byol or args.learning_loss or args.learn_feature_loss == 'ema':
+    if getattr(args, 'byol', False) or args.learning_loss or args.learn_feature_loss == 'ema':  # [fix] --byol is never defined
         # use momentum encoder for BYOL
         model_ema = ModelEma(model, decay=0.999, device=args.device, resume='')
 
@@ -263,7 +285,9 @@ def main(args):
     else:
         print("Found checkpoint at {}".format(ckpt_path))
         misc.load_model(args=args, ckpt_path=ckpt_path, model_without_ddp=model, optimizer=optimizer,
-                        loss_scaler=loss_scaler, model_ema=model_ema.ema)
+                        loss_scaler=loss_scaler, model_ema=model_ema.ema if model_ema is not None else None)  # [fix] plain MAE has no EMA
+        # [fix] the checkpoint stores epoch + 1 and load_model adds 1 again, skipping an epoch per resume
+        args.start_epoch -= 1
 
     print(f"Start training for {args.epochs} epochs")
     start_time = time.time()

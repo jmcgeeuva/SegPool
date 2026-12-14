@@ -1,0 +1,7 @@
+{
+  "name": "segpool-pipeline-figure",
+  "private": true,
+  "dependencies": {
+    "pptxgenjs": "^4.0.1"
+  }
+}

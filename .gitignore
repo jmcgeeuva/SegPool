@@ -31,3 +31,6 @@ paper_tip/**/*.bbl
 paper_tip/**/*.blg
 paper_tip/**/*.log
 paper_tip/**/*.out
+
+# Journal manuscript: kept out of this public repo
+paper_tip/

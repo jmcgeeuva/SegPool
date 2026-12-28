@@ -22,4 +22,4 @@ export TORCH_DISTRIBUTED_DEBUG=DETAIL
 
 launch 2 main.py pretrain --config configs/smoke.yaml \
   --set mask.source="${1:-unet}" --set data.subset=512 --set train.epochs=2 \
-  --out-dir "runs/ddp_check/${1:-unet}"
+  --out-dir "runs/ddp_check/${TAG:-${1:-unet}}"

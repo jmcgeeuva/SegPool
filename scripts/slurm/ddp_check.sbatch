@@ -13,6 +13,10 @@
 # torchrun launches, the sampler shards, the diagnostics all-reduce across ranks,
 # only rank 0 writes, and DDP does not need find_unused_parameters.
 REPO_ROOT="${SLURM_SUBMIT_DIR:-$(pwd)}"
+# Pick the environment for the GPU this job landed on (bound, or bound-blackwell
+# on Blackwell), then let common.sh use the same one.
+source "${REPO_ROOT}/scripts/pick-env.sh" bound bound-blackwell
+export CONDA_ENV="${CONDA_DEFAULT_ENV:-bound}"
 source "${REPO_ROOT}/scripts/slurm/common.sh"
 export TORCH_DISTRIBUTED_DEBUG=DETAIL
 
